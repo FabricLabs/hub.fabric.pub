@@ -957,6 +957,17 @@ function spawnHub () {
   pipeHubOutput(child.stderr, process.stderr);
   child.on('message', (msg) => {
     if (msg && msg.type === 'ready') setHubStatus('running');
+    if (msg && msg.type === 'hub-admin-token' && child === hubProcess) {
+      const token = msg.token ? String(msg.token) : '';
+      if (token) {
+        try {
+          secureStore().set('fabric.hub.adminToken', token);
+          console.log('[DESKTOP] Stored the startup admin token in OS secure storage');
+        } catch (err) {
+          console.warn('[DESKTOP] Could not store the startup admin token:', err && err.message ? err.message : err);
+        }
+      }
+    }
     if (msg && msg.type === FABRIC_SIGN_REQUEST) void answerFabricSignRequest(child, msg);
     if (msg && msg.type === HUB_ROOT_KEY_REQUEST && child === hubProcess) answerHubRootKeyRequest(child, msg);
   });

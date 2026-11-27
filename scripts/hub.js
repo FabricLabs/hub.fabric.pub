@@ -10,6 +10,14 @@ try {
 }
 if (typeof loadFabricHomeEnv === 'function') loadFabricHomeEnv();
 
+// Mint the admin token in this process before the UI saves first-time setup.
+// FABRIC_HUB_DEFER_SETUP=1 keeps the older "token only from POST /settings" path.
+if (String(process.env.FABRIC_HUB_DEFER_SETUP || '').trim() === '1') {
+  process.env.FABRIC_HUB_STARTUP_ADMIN_TOKEN = '0';
+} else if (String(process.env.FABRIC_HUB_STARTUP_ADMIN_TOKEN || '').trim() === '') {
+  process.env.FABRIC_HUB_STARTUP_ADMIN_TOKEN = '1';
+}
+
 try {
   require('../functions/hubManagedBinaries').applyManagedNodeBinariesToProcessEnv();
 } catch (_) {}
@@ -17,6 +25,8 @@ try {
 /** Writable root for stores (Electron desktop sets FABRIC_HUB_USER_DATA to app.getPath('userData')). */
 const userDataRoot = process.env.FABRIC_HUB_USER_DATA || process.cwd();
 
+const fs = require('fs');
+const path = require('path');
 const { installHubDebugFileLog } = require('../functions/hubDebugFileLog');
 const { spawnedBitcoindPid } = require('../functions/bitcoinManagedAttach');
 const { resolveHubRuntimeSettings, keyBagHasAny, hubRootKeyFile, withPersistentHubKey } = require('../functions/hubRuntimeSettings');
@@ -118,6 +128,28 @@ async function main (input = {}) {
   console.log('[FABRIC:HUB]', 'Hub settings:', logSettings);
   const hub = new Hub(input);
   activeHub = hub;
+
+  hub.on('startup-admin-token', (issued) => {
+    const token = issued && issued.token ? String(issued.token) : '';
+    if (!token) return;
+    const filePath = path.join(userDataRoot, 'hub-admin-token');
+    try {
+      const tmp = `${filePath}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, `${token}\n`, { mode: 0o600 });
+      fs.renameSync(tmp, filePath);
+      try { fs.chmodSync(filePath, 0o600); } catch (_) {}
+      console.log('[HUB] [SETUP] Admin token for this Hub:', filePath);
+    } catch (err) {
+      console.warn('[HUB] [SETUP] Could not write the admin token file:', err && err.message ? err.message : err);
+    }
+    if (process.parentPort) {
+      process.parentPort.postMessage({
+        type: 'hub-admin-token',
+        token,
+        expiresAt: issued.expiresAt || null
+      });
+    }
+  });
 
   hub.on('error', (...error) => {
     console.error('[FABRIC:HUB]', 'Error:', ...error);

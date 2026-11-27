@@ -29,8 +29,11 @@ const PayloadEncoding = Object.freeze({
 });
 
 /**
- * Suggested IANA-style block for **future** first-class hub/bridge opcodes in `@fabric/core`
- * (not allocated until reviewed). Do not emit on the wire until registered in `Message.types`.
+ * Retired suggestion. Primary message types are registered only in
+ * `@fabric/core` (`constants.js`, `types/message.js`). This block is not an
+ * allocation, and Hub must not mint opcodes here. Market payloads (compute
+ * offers, storage artifacts, federation funding PSBTs) are `CONTRACT_MESSAGE`
+ * bodies defined beside the core type.
  */
 const SUGGESTED_HUB_OPCODE_BLOCK_START = 16200;
 const SUGGESTED_HUB_OPCODE_BLOCK_END = 16299;
@@ -61,6 +64,9 @@ const OUTER_WIRE_TYPES = [
   { name: 'P2P_CONTRACT_PUBLISH', opcodeDec: 95, stability: Stability.stable, encoding: PayloadEncoding.fieldsLegacyJson, notes: 'Alias of CONTRACT_PUBLISH (0x5f).' },
   { name: 'P2P_CONTRACT_MESSAGE', opcodeDec: 96, stability: Stability.stable, encoding: PayloadEncoding.fieldsLegacyJson, notes: 'Alias of CONTRACT_MESSAGE (0x60).' },
   { name: 'P2P_CONTRACT_PROPOSAL', opcodeDec: 138, stability: Stability.stable, encoding: PayloadEncoding.fieldsLegacyJson, notes: 'Alias of ContractProposal / CONTRACT_PROPOSAL (0x8a).' },
+  { name: 'P2P_FILE_SEND', opcodeDec: 89, stability: Stability.stable, encoding: PayloadEncoding.fieldsLegacyJson, notes: 'One document blob (0x59). SCHEMA_P2P_FILE_SEND in @fabric/core. Peer drops a JSON body.' },
+  { name: 'P2P_INVENTORY_REQUEST', opcodeDec: 87, stability: Stability.stable, encoding: PayloadEncoding.fieldsLegacyJson, notes: 'First-class inventory query (0x57). Not a GenericMessage inner type.' },
+  { name: 'P2P_INVENTORY_RESPONSE', opcodeDec: 88, stability: Stability.stable, encoding: PayloadEncoding.fieldsLegacyJson, notes: 'First-class inventory page (0x58).' },
   { name: 'P2P_MUSIG_START', opcodeDec: 16928, stability: Stability.stable, encoding: PayloadEncoding.structuredBinary, notes: 'Directed BIP-327 session open (0x4220). Not mesh-flooded; AMP signer must be a listed pubkey.' },
   { name: 'P2P_MUSIG_ACCEPT', opcodeDec: 16929, stability: Stability.stable, encoding: PayloadEncoding.structuredBinary, notes: 'First co-signer pubnonce (0x4221).' },
   { name: 'P2P_MUSIG_RECEIVE_COUNTER', opcodeDec: 16930, stability: Stability.stable, encoding: PayloadEncoding.structuredBinary, notes: 'Additional signer pubnonce (0x4222).' },
@@ -106,19 +112,13 @@ function buildApplicationContractBodyTypes () {
 const APPLICATION_CONTRACT_BODY_TYPES = buildApplicationContractBodyTypes();
 
 /**
- * **Inner** domain payloads often carried today inside `GenericMessage` UTF-8 JSON (ActivityStreams-style `type` field).
- * These should graduate to **outer** `Message.type` values (+ opcode in `Message.types`) with versioned binary layouts.
+ * Hub↔browser carriers that stay on their current wire. Inventory, file send,
+ * gossip, and peering offers are outer opcodes in `@fabric/core` and are not
+ * listed here. This list is not a queue for a Hub opcode block.
  */
 const INNER_DOMAIN_PENDING_PROMOTION = [
-  { innerType: 'INVENTORY_REQUEST', typicalCarrier: 'GenericMessage JSON body', stability: Stability.planned },
-  { innerType: 'INVENTORY_RESPONSE', typicalCarrier: 'GenericMessage JSON body', stability: Stability.planned },
-  { innerType: 'FABRIC_DOCUMENT_OFFER', typicalCarrier: 'GenericMessage JSON body', stability: Stability.planned, notes: 'Canonical document-offer request; aliases INVENTORY_REQUEST on wire (@fabric/core).' },
-  { innerType: 'FABRIC_DOCUMENT_OFFER_RESPONSE', typicalCarrier: 'GenericMessage JSON body', stability: Stability.planned, notes: 'Canonical document-offer reply; aliases INVENTORY_RESPONSE on wire (@fabric/core).' },
-  { innerType: 'P2P_FILE_SEND', typicalCarrier: 'Peer P2P / GenericMessage fanout', stability: Stability.stable },
-  { innerType: 'P2P_PEER_GOSSIP', typicalCarrier: 'GenericMessage / P2P_RELAY', stability: Stability.stable },
-  { innerType: 'P2P_PEERING_OFFER', typicalCarrier: 'GenericMessage / P2P_RELAY', stability: Stability.stable },
-  { innerType: 'Tombstone', typicalCarrier: 'GenericMessage (hub broadcast) + Fabric log type', stability: Stability.stable, notes: 'Hub `EmitTombstone`; object carries activityMessageId and/or documentId.' },
-  { innerType: 'WebRTCSignal', typicalCarrier: 'JSONCall result payload', stability: Stability.transitional, notes: 'Could become dedicated outer type for fanout.' }
+  { innerType: 'Tombstone', typicalCarrier: 'GenericMessage (hub broadcast) + Fabric log type', stability: Stability.stable, notes: 'Hub `EmitTombstone`; object carries activityMessageId and/or documentId. Stays on this carrier.' },
+  { innerType: 'WebRTCSignal', typicalCarrier: 'JSONCall result payload', stability: Stability.transitional, notes: 'Signaling stays on JSONCall. Not a mesh opcode.' }
 ];
 
 function outerTypeNames () {

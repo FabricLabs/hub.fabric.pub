@@ -8,11 +8,11 @@
  * `{ legacySingleLeaf: true }`. Optional hashlock / arbitrary script leaves
  * via `composeTaprootTree` / `hashlock` on policy.
  *
- * **Internal key:** `@fabric/core` default for n≥2 is MuSig2 (new address).
- * Hub operators with historical NUMS UTXOs MUST pass `internalKeyMode: 'nums'`
- * (this module defaults Hub to `nums` via {@link resolveFederationInternalKeyMode}).
- * Rebuilds do not migrate coins. Set `FABRIC_FEDERATION_INTERNAL_KEY_MODE=musig2`
- * only after sweeping to the new address.
+ * **Internal key:** a new n-of-n `FabricFederationDescriptor` records `musig2`.
+ * Named federations use that field ({@link internalKeyModeForDescriptor}).
+ * The Beacon overlay still defaults to `nums` ({@link resolveFederationInternalKeyMode})
+ * so historical NUMS UTXOs stay on the displayed address. Rebuilds do not
+ * migrate coins.
  *
  * @see @fabric/core/types/policy
  * @see @fabric/core/types/contract
@@ -47,6 +47,22 @@ function resolveFederationInternalKeyMode (settings = {}, env = process.env) {
   return normalizeFederationInternalKeyMode(fromEnv || fromSettings || 'nums');
 }
 
+/**
+ * Mode for a named federation. The descriptor wins, so a new n-of-n vault is
+ * not forced back to NUMS. Beacon overlays with no descriptor keep
+ * {@link resolveFederationInternalKeyMode}.
+ * @param {object} [descriptor]
+ * @param {object} [settings]
+ * @param {object} [env]
+ * @returns {string} `nums` | `musig2`
+ */
+function internalKeyModeForDescriptor (descriptor, settings = {}, env = process.env) {
+  if (descriptor && descriptor.internalKeyMode) {
+    return normalizeFederationInternalKeyMode(descriptor.internalKeyMode);
+  }
+  return resolveFederationInternalKeyMode(settings, env);
+}
+
 function buildFederationVaultFromPolicy (opts) {
   const built = Policy.buildFederationVaultFromPolicy(opts);
   if (built.depositMaturityBlocks == null) {
@@ -60,6 +76,7 @@ module.exports = {
   DEFAULT_L1_DEPOSIT_MATURITY_BLOCKS,
   normalizeFederationInternalKeyMode,
   resolveFederationInternalKeyMode,
+  internalKeyModeForDescriptor,
   networkForFabricName: Policy.networkForFabricName,
   buildFederationVaultFromPolicy,
   prepareVaultWithdrawalPsbt: Policy.prepareVaultWithdrawalPsbt,

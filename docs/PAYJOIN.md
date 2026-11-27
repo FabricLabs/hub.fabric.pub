@@ -1,5 +1,4 @@
 # Payjoin on the Hub
-
 The Hub runs both sides of BIP78 Payjoin:
 
 - **Receiver.** Deposit sessions hand out a BIP21 URI with `pj=`. The Hub adds one of its own coins to the payer's original and raises its own output by that coin's value, less the fee for the extra input.
@@ -14,8 +13,12 @@ The Hub runs both sides of BIP78 Payjoin:
 | `functions/payjoinEndpointPolicy.js` | Which `pj=` endpoints may be dialed |
 | `functions/payjoinInternalOperations.js` | Which Hub operations use Payjoin |
 
-## Settings
+## Federation receive leaf vs signer seal
+`functions/payjoinJoinmarketTaproot.js` builds **Hub-custody** receive addresses (`hub_taproot_v2`, legacy `joinmarket_taproot_v1`). The Beacon federation reserve leaf on those addresses is a single `CHECKSIG` the Hub template commits to. It is not the federation vault, and it does not bind a Payjoin session's inputs to `FabricFederationDescriptor.validators`.
 
+The signer seal is **F6** in `@fabric/core` [docs/FEDERATED_SETTLEMENT.md](https://github.com/FabricLabs/fabric/blob/master/docs/FEDERATED_SETTLEMENT.md): an n-of-n MuSig2 key-path vault funded by a collaborative PSBT whose inputs are the signers'. This Hub service can wrap the two-party case as BIP78. It does not replace F0 reserve accounting, and the hot-wallet receiver contribution above is not that seal.
+
+## Settings
 `settings/local.js` → `payjoin`:
 
 | Key | Default | |
@@ -31,7 +34,6 @@ The Hub runs both sides of BIP78 Payjoin:
 | `internal.allowInsecureEndpoints` | `null` | `null`: plain http and local `pj=` hosts only off mainnet; never on mainnet |
 
 ## API
-
 Mapping to SatoshiPortal/payjoin's JSON-RPC:
 
 | SatoshiPortal | Hub HTTP | Hub RPC | Auth |
@@ -54,7 +56,6 @@ Send statuses: `pending` → `original-built` → `proposal-received` → `broad
 SatoshiPortal's `callbackUrl` is not supported, because a caller-supplied URL the Hub would dial is an SSRF risk. WebSocket clients get a `GenericMessage` `{ type: 'PayjoinUpdate', object: { kind: 'session'|'send', id, status, updatedAt } }` instead. It carries no amounts or addresses.
 
 ## Internal operations
-
 `payjoin.internal.enable` turns on every **implemented** operation. A stub has its hook in place and always answers `{ payjoin: false, reason: 'stub' }`.
 
 | Operation | Role | Status |
@@ -69,7 +70,6 @@ SatoshiPortal's `callbackUrl` is not supported, because a caller-supplied URL th
 **A failed Payjoin send fails.** Whenever the receiver errors, times out, or returns a proposal that fails a check, the Hub broadcasts **nothing**, not even the original, and unlocks the original's coins. The caller can then retry or pay the plain address.
 
 ## Security review (2026-11)
-
 Sources:
 
 - SatoshiPortal/payjoin: README (owned-address check) and issues #6–#9.

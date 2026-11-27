@@ -4,13 +4,14 @@ const React = require('react');
 const { Link } = require('react-router-dom');
 const { Button, Header, Icon, Label, List, Message, Segment } = require('semantic-ui-react');
 const { browserContractsClient } = require('../functions/hubContractsBrowser');
-const { federationSummary } = require('../functions/federationView');
+const { federationSummary, walletView } = require('../functions/federationView');
 const { loginWithPassportAny } = require('../functions/passportSiteLogin');
 const { PASSPORT_SESSION_EVENT } = require('../functions/passportSession');
 const t = require('../locales/en');
 
 const c = t.federation.yours;
 const named = t.federation.named;
+const walletCopy = t.federation.wallet;
 
 /**
  * Sign in again with Passport, asking for the cosigner key.
@@ -102,6 +103,15 @@ function YourFederations (props) {
           <List divided relaxed>
             {list.map((f) => {
               const s = federationSummary(f);
+              const wallet = walletView(f);
+              const phaseLabel = wallet.phase === 'waiting'
+                ? walletCopy.waitingTitle
+                : wallet.phase === 'declined'
+                  ? walletCopy.declinedTitle
+                  : wallet.phase === 'ready'
+                    ? walletCopy.readyTitle
+                    : null;
+              const phaseColor = wallet.phase === 'ready' ? 'green' : (wallet.phase === 'declined' ? 'red' : 'yellow');
               return (
                 <List.Item key={f.id}>
                   <List.Content floated="right">
@@ -110,14 +120,12 @@ function YourFederations (props) {
                   <List.Content>
                     <List.Header as={Link} to={s.href}>
                       {s.title}{' '}
-                      {s.status ? (
-                        <Label size="tiny" color={s.status === 'active' ? 'green' : (s.status === 'declined' ? 'red' : 'yellow')}>
-                          {named.status[s.status] || s.status}
-                        </Label>
-                      ) : null}
+                      {phaseLabel ? <Label size="tiny" color={phaseColor}>{phaseLabel}</Label> : null}
+                      {wallet.awaitingYou ? <Label size="tiny" color="blue">{c.signatureNeeded}</Label> : null}
                     </List.Header>
                     <List.Description>
-                      {named.policy(f.threshold, (f.validators || []).length)}
+                      {wallet.threshold}
+                      {wallet.phase === 'waiting' ? <span>{' · '}{c.waitingCount(wallet.joined, wallet.n)}</span> : null}
                       {s.network ? <span>{' · '}{s.network}</span> : null}
                     </List.Description>
                   </List.Content>

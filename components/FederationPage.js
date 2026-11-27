@@ -1,7 +1,7 @@
 'use strict';
 
 const React = require('react');
-const { Link, useParams } = require('react-router-dom');
+const { Link, useNavigate, useParams } = require('react-router-dom');
 const {
   Button,
   Container,
@@ -23,14 +23,17 @@ const {
   federationSummary,
   signerRows,
   vaultRows,
+  walletView,
   withdrawalRows,
   shortKey
 } = require('../functions/federationView');
+const QRCode = require('qrcode');
 const { messageHref, messageLabel } = require('../functions/fabricMessageView');
 const t = require('../locales/en');
 
 const c = t.federation.page;
 const named = t.federation.named;
+const walletCopy = t.federation.wallet;
 const { federationRpc } = FederationRequestsPanel;
 const MESSAGE_PAGE = 50;
 
@@ -73,6 +76,8 @@ function OperatorActions (props) {
   const [dest, setDest] = React.useState('');
   const [withdrawSats, setWithdrawSats] = React.useState('');
   const [withdrawRate, setWithdrawRate] = React.useState('2');
+  const [addKey, setAddKey] = React.useState('');
+  const [removeKey, setRemoveKey] = React.useState('');
 
   const act = async (key, method, params, done) => {
     setBusy(key);
@@ -81,7 +86,7 @@ function OperatorActions (props) {
     try {
       const r = await federationRpc(method, { adminToken, federationId: view.id, ...params });
       setNote(typeof done === 'function' ? done(r) : done);
-      props.onChange();
+      props.onChange(r);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -100,6 +105,40 @@ function OperatorActions (props) {
           {named.resend}
         </Button>
       ) : null}
+
+      <Header as="h4">{c.membership.addTitle}</Header>
+      <p style={{ color: '#666' }}>{c.membership.addHelp}</p>
+      <Form onSubmit={() => act('add-signer', 'AddFederationSigner', { pubkey: addKey.trim() }, () => {
+        setAddKey('');
+        return c.membership.added;
+      })}
+      >
+        <Form.Input label={c.membership.addKey} value={addKey} onChange={(e, d) => setAddKey(d.value)} />
+        <Button type="submit" size="small" loading={busy === 'add-signer'} disabled={!!busy || !/^0[23][0-9a-fA-F]{64}$/.test(addKey.trim())}>
+          {c.membership.addSubmit}
+        </Button>
+      </Form>
+
+      <Header as="h4">{c.membership.removeTitle}</Header>
+      <p style={{ color: '#666' }}>{c.membership.removeHelp}</p>
+      <Form onSubmit={() => act('remove-signer', 'RemoveFederationSigner', { pubkey: removeKey }, () => {
+        setRemoveKey('');
+        return c.membership.removed;
+      })}
+      >
+        <Form.Select
+          label={c.membership.removeKey}
+          placeholder={c.membership.removeKey}
+          options={(view.validators || [])
+            .filter((pk) => (view.validators || []).length > 1)
+            .map((pk) => ({ key: pk, value: pk, text: signerName(view, pk) }))}
+          value={removeKey}
+          onChange={(e, d) => setRemoveKey(d.value)}
+        />
+        <Button type="submit" size="small" loading={busy === 'remove-signer'} disabled={!!busy || !removeKey}>
+          {c.membership.removeSubmit}
+        </Button>
+      </Form>
 
       <Header as="h4">{named.deposit.title}</Header>
       {!active ? <p style={{ color: '#666' }}>{named.deposit.notActive}</p> : (
@@ -241,12 +280,114 @@ function Messages (props) {
   );
 }
 
+const PARTICIPATION = {
+  joined: walletCopy.joined,
+  waiting: walletCopy.waitingMember,
+  declined: walletCopy.declinedMember
+};
+
+function MemberState (props) {
+  const participation = props.member && props.member.participation;
+  if (participation && PARTICIPATION[participation]) {
+    const color = participation === 'joined' ? 'green' : (participation === 'declined' ? 'red' : 'yellow');
+    return <Label size="small" color={color}>{PARTICIPATION[participation]}</Label>;
+  }
+  if (props.fallback) {
+    return <Label size="small" color={statusColor(props.fallback)}>{named.memberStatus[props.fallback] || props.fallback}</Label>;
+  }
+  return c.signers.unknownStatus;
+}
+
+function ReceiveQr (props) {
+  const address = props.address;
+  const [src, setSrc] = React.useState('');
+  React.useEffect(() => {
+    let live = true;
+    if (!address || typeof QRCode === 'undefined' || !QRCode.toDataURL) return undefined;
+    QRCode.toDataURL(String(address), { margin: 1, width: 180 })
+      .then((url) => { if (live) setSrc(url); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [address]);
+  if (!src) return null;
+  return <img src={src} width="180" height="180" alt="" style={{ display: 'block', margin: '0.75em 0' }} />;
+}
+
+/**
+ * The shared wallet: who has joined, the vault every member derives, and
+ * payment proposals waiting for signatures.
+ * @param {Object} props
+ * @param {Object} props.view
+ * @param {string} [props.viewerKey]
+ */
+function SharedWallet (props) {
+  const wallet = walletView(props.view, props.viewerKey);
+  const ready = wallet.phase === 'ready';
+  const title = wallet.phase === 'waiting'
+    ? walletCopy.waitingTitle
+    : wallet.phase === 'declined'
+      ? walletCopy.declinedTitle
+      : wallet.phase === 'relayed'
+        ? walletCopy.relayedTitle
+        : walletCopy.readyTitle;
+  const body = wallet.phase === 'waiting'
+    ? walletCopy.waitingBody(wallet.joined, wallet.n)
+    : wallet.phase === 'declined'
+      ? walletCopy.declinedBody
+      : wallet.phase === 'relayed'
+        ? walletCopy.relayedBody
+        : null;
+  return (
+    <Segment style={{ borderRadius: 10 }} aria-labelledby="federation-wallet-heading">
+      <Header as="h2" id="federation-wallet-heading" style={{ marginTop: 0 }}>
+        {title}
+        <Header.Subheader>{wallet.threshold}{wallet.network ? ` · ${wallet.network}` : ''}</Header.Subheader>
+      </Header>
+      {body ? <p style={{ color: '#444', lineHeight: 1.45 }}>{body}</p> : null}
+      {wallet.vault ? (
+        <div>
+          <Header as="h3">{ready ? walletCopy.receive : walletCopy.address}</Header>
+          <p style={{ color: '#555' }}>{walletCopy.derived}</p>
+          {ready ? <ReceiveQr address={wallet.vault.address} /> : null}
+          <p style={{ margin: '0 0 0.35em' }}>
+            <code style={{ wordBreak: 'break-all' }}>{wallet.vault.address}</code>{' '}
+            <CopyButton text={wallet.vault.address} />
+          </p>
+          <p style={{ margin: 0 }}>
+            {wallet.vault.balanceSats != null
+              ? <strong>{walletCopy.balance(t.common.sats(wallet.vault.balanceSats))}</strong>
+              : walletCopy.balanceUnknown}
+          </p>
+        </div>
+      ) : null}
+      <Header as="h3">{walletCopy.proposals}</Header>
+      {!wallet.proposals.length ? <p style={{ color: '#666' }}>{walletCopy.proposalsNone}</p> : (
+        <List divided relaxed>
+          {wallet.proposals.map((proposal) => (
+            <List.Item key={proposal.requestId}>
+              <List.Content>
+                <List.Header>{walletCopy.proposalTo(t.common.sats(proposal.amountSats), proposal.destinationAddress)}</List.Header>
+                <List.Description>
+                  <Label size="tiny" color={proposal.ready ? 'green' : 'grey'}>{walletCopy.progress(proposal.progress)}</Label>
+                  {proposal.canSign ? <span>{' · '}<strong>{walletCopy.yourTurn}</strong></span> : null}
+                  {proposal.signedByViewer ? <span>{' · '}{walletCopy.youSigned}</span> : null}
+                </List.Description>
+              </List.Content>
+            </List.Item>
+          ))}
+        </List>
+      )}
+    </Segment>
+  );
+}
+
 /**
  * `/federations/:id`: one named federation for the operator or one of its signers.
  * @param {{ adminToken?: string, federationId?: string }} props
  */
 function FederationPage (props) {
   const params = useParams();
+  const navigate = useNavigate();
   const id = (props && props.federationId) || (params && params.id) || '';
   const adminToken = readHubAdminTokenFromBrowser(props && props.adminToken);
   const client = React.useMemo(() => browserContractsClient(adminToken), [adminToken]);
@@ -282,8 +423,13 @@ function FederationPage (props) {
     return () => window.removeEventListener(PASSPORT_SESSION_EVENT, bump);
   }, []);
 
-  const changed = () => setTick((n) => n + 1);
+  const changed = (result) => {
+    const next = result && result.federation && result.federation.id;
+    if (next && next !== id) navigate(`/federations/${next}`);
+    setTick((n) => n + 1);
+  };
   const s = view ? federationSummary(view) : null;
+  const wallet = view ? walletView(view, (view.viewer && view.viewer.key) || null) : null;
   const viewer = view && view.viewer ? view.viewer : null;
   const operator = !!(viewer && viewer.role === 'operator');
   const viewerKey = viewer && viewer.key ? viewer.key : null;
@@ -337,6 +483,8 @@ function FederationPage (props) {
             {s.status === 'relayed' ? <p style={{ color: '#666', marginTop: '0.75em' }}>{c.relayedHelp}</p> : null}
           </Segment>
 
+          <SharedWallet view={view} viewerKey={viewerKey} />
+
           <Segment style={{ borderRadius: 10 }} aria-labelledby="federation-signers-heading">
             <Header as="h3" id="federation-signers-heading" style={{ marginTop: 0 }}>{c.signers.title}</Header>
             <Table basic="very" compact unstackable>
@@ -356,7 +504,7 @@ function FederationPage (props) {
                       <div><code style={{ wordBreak: 'break-all', fontSize: '0.85em' }}>{r.pubkey}</code></div>
                     </Table.Cell>
                     <Table.Cell>
-                      {r.status ? <Label size="small" color={statusColor(r.status)}>{named.memberStatus[r.status] || r.status}</Label> : c.signers.unknownStatus}
+                      <MemberState member={(wallet ? wallet.members : []).find((row) => row.pubkey === r.pubkey)} fallback={r.status} />
                     </Table.Cell>
                   </Table.Row>
                 ))}

@@ -65,7 +65,7 @@ describe('federationView', function () {
     assert.strictEqual(fv.vaultRows(view({ balanceSats: 7, utxos: null }))[0].balanceSats, 7);
   });
 
-  it('reads a GoonCitizen group wallet (address, keys, previous)', function () {
+  it('reads a group wallet (address, keys, previous)', function () {
     const wallet = {
       groupId: 'g1',
       federationId: 'f'.repeat(64),
@@ -99,6 +99,58 @@ describe('federationView', function () {
     assert.strictEqual(fv.withdrawalRows(v, A)[0].canSign, false, 'already signed');
     assert.strictEqual(fv.withdrawalRows(v, '02' + 'd'.repeat(64))[0].canSign, false, 'not a signer');
     assert.strictEqual(fv.withdrawalRows(v)[0].canSign, false, 'no key');
+  });
+
+  it('models a shared wallet the way every client participates', function () {
+    const pending = view({ status: 'pending' });
+    const waiting = fv.walletView(pending, B);
+    assert.strictEqual(waiting.phase, 'waiting');
+    assert.strictEqual(waiting.threshold, '2 of 3');
+    assert.strictEqual(waiting.joined, 1);
+    assert.strictEqual(waiting.waiting, 2);
+    assert.strictEqual(waiting.members[1].participation, 'waiting');
+    assert.strictEqual(waiting.members[1].you, true);
+    assert.strictEqual(waiting.vault.address, 'bcrt1qvault');
+    assert.strictEqual(waiting.awaitingYou, 0);
+
+    const ready = fv.walletView(view({ status: 'active' }), B);
+    assert.strictEqual(ready.phase, 'ready');
+    assert.strictEqual(ready.joined, 3);
+    assert.strictEqual(ready.waiting, 0);
+
+    const declined = fv.walletView(view({
+      status: 'pending',
+      members: [{ pubkey: A, status: 'accepted' }, { pubkey: B, status: 'declined' }]
+    }));
+    assert.strictEqual(declined.phase, 'declined');
+
+    const relayed = fv.walletView(view({ status: 'relayed' }));
+    assert.strictEqual(relayed.phase, 'relayed');
+
+    const group = fv.walletView({
+      address: 'bcrt1qgroup',
+      threshold: 2,
+      keys: [A, B],
+      balanceSats: 42
+    }, A);
+    assert.strictEqual(group.phase, 'ready');
+    assert.strictEqual(group.joined, 2);
+    assert.strictEqual(group.vault.address, 'bcrt1qgroup');
+    assert.strictEqual(group.vault.balanceSats, 42);
+    assert.strictEqual(group.youAreMember, true);
+
+    const proposal = fv.walletView(view({
+      status: 'active',
+      withdrawals: [
+        { requestId: 'r1', amountSats: 1000, destinationAddress: 'bcrt1qdest', feeSats: 100, signers: ['a'.repeat(64)], status: 'pending' },
+        { requestId: 'r2', amountSats: 2000, feeSats: 100, signers: ['a'.repeat(64)], status: 'broadcast', txid: '9'.repeat(64) }
+      ]
+    }), B);
+    assert.strictEqual(proposal.phase, 'ready');
+    assert.deepStrictEqual(proposal.proposals.map((row) => row.requestId), ['r1']);
+    assert.strictEqual(proposal.awaitingYou, 1);
+    assert.strictEqual(fv.walletView(null).phase, 'waiting');
+    assert.strictEqual(fv.walletView(null).n, 0);
   });
 
   it('summarizes a federation for list rows', function () {

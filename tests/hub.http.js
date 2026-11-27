@@ -812,7 +812,7 @@ describe('@fabric/hub', function () {
 
       describe('Passport v2 sessions', function () {
         const { FIXTURE_SEED } = require('@fabric/core/constants');
-        const { importSeed, deriveAccount } = require('@fabric/core/functions/accountKeys');
+        const { importSeed, deriveAccount } = require('@fabric/core/types/key').Accounts;
         const { signAssertion } = require('@fabric/core/functions/passport');
         const MASTER = importSeed(FIXTURE_SEED);
 

@@ -6,7 +6,7 @@ const Key = require('@fabric/core/types/key');
 const {
   buildDocumentRevisionMessage,
   verifyDocumentProvenance
-} = require('@fabric/core/functions/documentRevisions');
+} = require('@fabric/core/types/document');
 const DocumentContractsService = require('../services/documentContracts');
 
 const sha = (text) => crypto.createHash('sha256').update(String(text)).digest('hex');

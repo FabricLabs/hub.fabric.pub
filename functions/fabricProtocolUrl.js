@@ -6,7 +6,7 @@
  */
 
 const Message = require('@fabric/core/types/message');
-const { decodeFabricUri } = require('@fabric/core/functions/fabricUri');
+const { decodeFabricUri } = require('@fabric/core/types/message');
 
 
 function normalizeHex (s) {

@@ -239,7 +239,7 @@ function resolveHubRuntimeSettings (opts = {}) {
   }
 
   try {
-    const { exclusiveOperatorKeySettings, resolveFabricOperatorKeySettings } = require('@fabric/core/functions/fabricOperatorIdentity');
+    const { exclusiveOperatorKeySettings, resolveFabricOperatorKeySettings } = require('@fabric/core/types/key').Operator;
     const exclusive = exclusiveOperatorKeySettings(settings.key);
     if (exclusive) {
       settings = { ...settings, key: exclusive };

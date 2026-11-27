@@ -3,7 +3,7 @@
 const assert = require('assert');
 const BIP32Factory = require('bip32').default;
 const ecc = require('@fabric/core/types/ecc');
-const accountKeys = require('@fabric/core/functions/accountKeys');
+const accountKeys = require('@fabric/core/types/key').Accounts;
 const bitcoin = require('bitcoinjs-lib');
 const vaultLib = require('../functions/hubAccountVault');
 const {

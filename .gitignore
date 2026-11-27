@@ -120,6 +120,9 @@ stores/schemata
 # Test store (isolated from main hub; do not commit)
 stores/hub-test
 
+# Admin token minted at process startup (scripts/hub.js). Never commit.
+/hub-admin-token
+
 # Hub operator debug mirror (see functions/hubDebugFileLog.js)
 stores/hub/debug.log
 # Hub data holds ROOT_KEY, coinjoin round keys, the onion key, and delegation

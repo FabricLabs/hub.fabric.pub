@@ -2,7 +2,7 @@
 
 const assert = require('assert');
 const Key = require('@fabric/core/types/key');
-const { exclusiveOperatorKeySettings } = require('@fabric/core/functions/fabricOperatorIdentity');
+const { exclusiveOperatorKeySettings } = require('@fabric/core/types/key').Operator;
 const { redactHubSettingsForLog } = require('../functions/redactHubSettings');
 
 const PHRASE_A =

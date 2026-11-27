@@ -23,7 +23,7 @@ const {
   parseDocumentContractFrame,
   normalizeDocumentIdentifier,
   isDocumentContractDefinition
-} = require('@fabric/core/functions/documentRevisions');
+} = require('@fabric/core/types/document');
 
 /** @private */
 function parseJson (raw) {

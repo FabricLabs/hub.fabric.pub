@@ -17,7 +17,7 @@ const {
 // Fabric Types
 const Message = require('@fabric/core/types/message');
 const Key = require('@fabric/core/types/key');
-const SIGNING_TAGS = require('@fabric/core/functions/signingTags');
+const SIGNING_TAGS = require('@fabric/core/types/key').TAGS;
 const { P2P_PEER_GOSSIP, P2P_PEERING_OFFER, P2P_CHAT_MESSAGE, P2P_PEER_ALIAS, P2P_FILE_SEND, MAGIC_BYTES } = require('@fabric/core/constants');
 const fabricBridgeEnvelope = require('../functions/fabricBridgeEnvelope');
 const { pushUiNotification, isWalletTransactionNotification } = require('../functions/uiNotifications');

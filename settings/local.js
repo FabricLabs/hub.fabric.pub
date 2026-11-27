@@ -172,7 +172,7 @@ module.exports = Object.assign({}, defaults, {
   key: (() => {
     const passphrase = process.env.FABRIC_PASSPHRASE || null;
     try {
-      const { keySettingsFromEnv } = require('@fabric/core/functions/fabricKeyMaterial');
+      const { keySettingsFromEnv } = require('@fabric/core/types/key').Material;
       const fromEnv = keySettingsFromEnv(process.env);
       if (fromEnv) return Object.assign({ passphrase }, fromEnv);
     } catch (_) {}

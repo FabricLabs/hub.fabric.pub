@@ -16,10 +16,27 @@
 const { Transaction } = require('bitcoinjs-lib');
 const Service = require('@fabric/core/types/service');
 const Federation = require('@fabric/core/types/federation');
-const { pubkeyXOnly } = require('@fabric/core/functions/pubkey');
-const { encodeFabricUri, decodeFabricUri } = require('@fabric/core/functions/fabricUri');
+const { pubkeyXOnly } = require('@fabric/core/types/key');
+const { encodeFabricUri, decodeFabricUri } = require('@fabric/core/types/message');
 
 const TYPES = Federation.MESSAGE_TYPES;
+const {
+  MEMBERSHIP_TYPE,
+  successor: federationSuccessor,
+  membershipMessage,
+  verifyMembership
+} = require('../functions/federationMembership');
+
+/**
+ * A federation body, including membership on a core that has not registered
+ * the type yet.
+ * @param {Object} body
+ * @returns {boolean}
+ * @private
+ */
+function isFederationBody (body) {
+  return Federation.isMessage(body) || !!(body && body.type === MEMBERSHIP_TYPE);
+}
 
 // Rough vsize of a 1-input 2-of-3 tapscript spend with change (sized up for larger sets).
 const WITHDRAWAL_VBYTES_BASE = 150;
@@ -314,8 +331,40 @@ class FederationsService extends Service {
       withdrawals,
       descriptor: record.descriptor,
       createdAt: record.createdAt,
-      updatedAt: record.updatedAt
+      updatedAt: record.updatedAt,
+      previous: this._previousViews(record),
+      supersededBy: record.supersededBy || null
     };
+  }
+
+  /**
+   * Earlier vaults in this membership chain, newest predecessor first.
+   * @param {Object} record
+   * @returns {Object[]}
+   * @private
+   */
+  _previousViews (record) {
+    const out = [];
+    const seen = new Set([record.id]);
+    let id = record.supersedes || null;
+    while (id && !seen.has(id)) {
+      seen.add(id);
+      const prev = this._records.get(id);
+      if (!prev) break;
+      out.push({
+        id: prev.id,
+        federationId: prev.id,
+        vaultAddress: prev.vaultAddress,
+        address: prev.vaultAddress,
+        threshold: prev.descriptor.threshold,
+        validators: prev.descriptor.validators.slice(),
+        keys: prev.descriptor.validators.slice(),
+        descriptor: prev.descriptor,
+        network: prev.descriptor.network
+      });
+      id = prev.supersedes || null;
+    }
+    return out;
   }
 
   /** @returns {Object[]} */
@@ -346,6 +395,18 @@ class FederationsService extends Service {
    */
   async get (federationId) {
     const view = this._view(this._record(federationId));
+    await this._attachBalance(view);
+    for (const prev of view.previous || []) await this._attachBalance(prev);
+    return view;
+  }
+
+  /**
+   * Fill `utxos` and `balanceSats` on a view that has `vaultAddress`.
+   * @param {Object} view
+   * @returns {Promise<void>}
+   * @private
+   */
+  async _attachBalance (view) {
     try {
       const utxos = await this.vaultUtxos(view.vaultAddress);
       view.utxos = utxos;
@@ -355,7 +416,6 @@ class FederationsService extends Service {
       view.balanceSats = null;
       view.balanceError = err.message;
     }
-    return view;
   }
 
   /**
@@ -604,6 +664,7 @@ class FederationsService extends Service {
   /** @private */
   _newRecord (id, descriptor, name) {
     const vault = Federation.vaultForDescriptor(descriptor);
+    const internalKeyMode = require('../functions/federationVault').internalKeyModeForDescriptor(descriptor);
     const members = {};
     for (const pk of descriptor.validators) members[pk.slice(2)] = { pubkey: pk, status: 'invited', url: null, alias: null };
     return {
@@ -611,6 +672,7 @@ class FederationsService extends Service {
       name: name || `Federation ${id.slice(0, 8)}`,
       descriptor,
       vaultAddress: vault.address,
+      internalKeyMode,
       members,
       status: 'pending',
       deposits: [],
@@ -751,6 +813,53 @@ class FederationsService extends Service {
    * @param {string} federationId
    * @returns {Object}
    */
+  /**
+   * Add or remove one signer. The new descriptor is a new federation; the
+   * vault just left is kept and returned on `previous`. One signed
+   * `FederationMembership` tells the other members. They adopt it only when
+   * the descriptor is the successor of the one they already have.
+   * @param {string} federationId Current federation, or an earlier one in its chain
+   * @param {Object} opts
+   * @param {string} [opts.add]
+   * @param {string} [opts.remove]
+   * @returns {Promise<Object>}
+   */
+  async changeMembership (federationId, opts = {}) {
+    let record = this._record(federationId);
+    const seen = new Set();
+    while (record.supersededBy && !seen.has(record.id)) {
+      seen.add(record.id);
+      const newer = this._records.get(record.supersededBy);
+      if (!newer) break;
+      record = newer;
+    }
+    if (!this.pubkey || !Federation.isValidator(record.descriptor, this.pubkey)) {
+      throw new Error('this Hub is not a signer');
+    }
+    const next = federationSuccessor(record.descriptor, { add: opts.add, remove: opts.remove });
+    let created = this._records.get(next.id);
+    if (!created) {
+      created = this._newRecord(next.id, next.descriptor, record.name);
+      created.supersedes = record.id;
+      created.source = 'membership';
+      for (const pk of next.descriptor.validators) {
+        const x = pk.slice(2);
+        const old = record.members[x];
+        if (old) created.members[x] = Object.assign({}, old);
+        if (x === this._self && created.members[x]) created.members[x].status = 'accepted';
+      }
+      this._refreshStatus(created);
+      record.supersededBy = next.id;
+      await this._save(record);
+      await this._save(created);
+    }
+    this._send(membershipMessage(record.descriptor, {
+      add: opts.add,
+      remove: opts.remove
+    }), `membership:${next.id}`, true);
+    return this._view(created);
+  }
+
   resend (federationId) {
     const record = this._record(federationId);
     return { invite: this._sendInvite(record, true), response: this._sendResponse(record, true) };
@@ -1005,7 +1114,7 @@ class FederationsService extends Service {
    * @returns {boolean}
    */
   ownsContractMessage (body) {
-    return Federation.isMessage(body);
+    return isFederationBody(body);
   }
 
   /**
@@ -1063,6 +1172,7 @@ class FederationsService extends Service {
     if (!signer || !this._self || signer === this._self) return;
     if (body.contract !== body.federationId) throw new Error('contract must be the federation id');
     if (body.type === TYPES.invite) return this._onInvite(body, signer, opts);
+    if (body.type === MEMBERSHIP_TYPE) return this._onMembership(body, signer);
     const record = this._records.get(String(body.federationId || '').toLowerCase());
     if (!record) return;
     Federation.verifySender(record.descriptor, body, signer);
@@ -1150,6 +1260,35 @@ class FederationsService extends Service {
   }
 
   /** @private */
+  /**
+   * Adopt a successor another member announced. The descriptor has to be the
+   * one-key change of the federation this Hub already holds.
+   * @param {Object} body
+   * @param {string} signer
+   * @returns {Promise<void>}
+   * @private
+   */
+  async _onMembership (body, signer) {
+    const old = this._records.get(String(body.superseded || '').toLowerCase());
+    if (!old) return;
+    const expected = verifyMembership(old.descriptor, body, signer);
+    if (this._records.has(expected.id)) return;
+    const created = this._newRecord(expected.id, expected.descriptor, old.name);
+    created.supersedes = old.id;
+    created.source = 'membership';
+    for (const pk of expected.descriptor.validators) {
+      const x = pk.slice(2);
+      const prev = old.members[x];
+      if (prev) created.members[x] = Object.assign({}, prev);
+    }
+    if (created.members[signer]) created.members[signer].status = 'accepted';
+    this._refreshStatus(created);
+    old.supersededBy = expected.id;
+    await this._save(old);
+    await this._save(created);
+    this.emit('membership', { federationId: created.id, superseded: old.id, signer });
+  }
+
   async _onSync (record) {
     this._sendInvite(record);
     this._sendResponse(record);
@@ -1248,12 +1387,16 @@ class FederationsService extends Service {
     const decoded = decodeFabricUri(uri, { allowedTypes: ['CONTRACT_MESSAGE'] });
     if (!decoded.ok) throw new Error(decoded.error);
     const body = parseJson(decoded.message.data);
-    if (!Federation.isMessage(body)) throw new Error('not a federation message');
+    if (!isFederationBody(body)) throw new Error('not a federation message');
     const signer = pubkeyXOnly(decoded.author);
     if (!signer || !this._allowSigner(signer)) throw new Error('too many frames from this key; try again in a minute');
     let descriptor;
     if (body.type === TYPES.invite) {
       descriptor = Federation.verifyInvite(body, signer);
+    } else if (body.type === MEMBERSHIP_TYPE) {
+      const previous = this._descriptorFor(body.superseded);
+      if (!previous) throw new Error('unknown federation (its invite has not reached this Hub)');
+      descriptor = verifyMembership(previous, body, signer).descriptor;
     } else {
       descriptor = this._descriptorFor(body.federationId);
       if (!descriptor) throw new Error('unknown federation (its invite has not reached this Hub)');

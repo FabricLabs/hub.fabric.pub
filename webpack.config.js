@@ -157,9 +157,16 @@ module.exports = (env, argv) => {
       'noise-protocol-stream/noise-stream': false
     },
     fallback: {
-      // @fabric/core/functions/fabricNativeAccel lazy-requires fs only on Node; stub in browser bundle
+      // @fabric/core/functions/fabricNativeAccel lazy-requires fs only on Node; stub in browser bundle.
+      // Key's wallet-file fallback pulls fabricWalletIdentity → Environment, which use os.homedir()
+      // on Node. The browser never calls that path.
       "fs": false,
       "net": false,
+      "os": false,
+      // Program isolation uses worker_threads only on Node. The browser bundle
+      // starts a blob Worker and must not pull the Node module into the graph.
+      "child_process": false,
+      "worker_threads": false,
       "crypto": browserCrypto,
       "node:crypto": browserCrypto,
       "path": require.resolve("path-browserify"),

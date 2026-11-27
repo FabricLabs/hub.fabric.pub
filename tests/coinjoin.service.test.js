@@ -19,7 +19,7 @@ function loadCore () {
   return {
     Coinjoin: require(path.join(CORE_DIR, 'types', 'coinjoin')),
     Bond: require(path.join(CORE_DIR, 'types', 'bond')),
-    CoinjoinBook: require(path.join(CORE_DIR, 'types', 'coinjoinBook')),
+    CoinjoinBook: require(path.join(CORE_DIR, 'types', 'coinjoin')).CoinjoinBook,
     CoinjoinTakerRound: rounds.CoinjoinTakerRound,
     CoinjoinMakerRound: rounds.CoinjoinMakerRound,
     memoryWallet: rounds.memoryWallet,

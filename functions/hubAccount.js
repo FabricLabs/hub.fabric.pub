@@ -2,7 +2,7 @@
 
 /**
  * @fileoverview The Hub operator's keys per (account, network), from the
- * operator master key (`hub._rootKey`) through `@fabric/core/functions/accountKeys`:
+ * operator master key (`hub._rootKey`) through `Key.Accounts`:
  * identity `m/44'/F'/n'/0/0`, wallet `m/84'/B'/n'` + `m/44'/B'/n'`, cosigner
  * `m/87'/B'/n'/0/0`. The Hub never signs with `_rootKey` itself: account 0 on
  * the Hub's network gives its own identity key (Fabric messages, attestations,
@@ -11,7 +11,7 @@
  */
 
 const Key = require('@fabric/core/types/key');
-const { deriveAccount, normalizeAccountNetwork } = require('@fabric/core/functions/accountKeys');
+const { deriveAccount, normalizeAccountNetwork } = require('@fabric/core/types/key').Accounts;
 const {
   fabricIdentityDerivationPath,
   bitcoinCosignerDerivationPath

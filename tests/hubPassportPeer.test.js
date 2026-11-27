@@ -10,7 +10,7 @@ const { describe, it, before, after } = require('mocha');
 
 const Key = require('@fabric/core/types/key');
 const { FIXTURE_SEED } = require('@fabric/core/constants');
-const { importSeed, deriveAccount } = require('@fabric/core/functions/accountKeys');
+const { importSeed, deriveAccount } = require('@fabric/core/types/key').Accounts;
 const HTTPServer = require('@fabric/http/types/server');
 const {
   webSocketTransport,

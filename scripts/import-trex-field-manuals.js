@@ -346,6 +346,16 @@ async function rpc (o, method, params) {
   }, 4);
 }
 
+async function hubIdentity (o) {
+  // The Hub's identity key (stable), not OPTIONS' contract id (a hash of changing state).
+  const res = await fetch(`${o.hub}/services/peering`, { headers: { accept: 'application/json' } });
+  const body = await res.json().catch(() => null);
+  const att = body && body.oracleAttestation;
+  const id = att && att.issuer && att.issuer.publicKeyHex;
+  if (!id) throw new Error(`${o.hub} did not report its identity key (GET /services/peering)`);
+  return String(id);
+}
+
 function documentName (e) {
   const year = /^\d{4}/.test(e.editionDate || '') ? ` (${e.editionDate.slice(0, 4)})` : '';
   const name = `${e.designation} ${e.title}`.replace(/[\/\\:*?"<>|\x00-\x1f]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 180);
@@ -360,13 +370,18 @@ async function publish (o, manifest) {
   await rpc(o, 'GetSetupStatus', []).catch((err) => {
     throw new Error(`Hub not reachable at ${o.hub}: ${err.message}`);
   });
+  // Publish state is per Hub: another Hub on the same origin (e.g. the desktop app
+  // shadowing a dev Hub on 127.0.0.1) must not count as already published.
+  const hubId = await hubIdentity(o);
+  console.log(`[TREX] publishing to ${o.hub} (Hub key ${hubId.slice(0, 12)}…)`);
 
   const entries = Object.values(manifest.files).slice(0, o.limit);
   let published = 0;
   let skipped = 0;
   let failed = 0;
   for (const e of entries) {
-    if (e.published && e.documentId === e.sha256 && (e.listed || !o.publishList)) { published++; continue; }
+    if (e.published && e.hub === hubId && e.documentId === e.sha256 && (e.listed || !o.publishList)) { published++; continue; }
+    if (e.hub !== hubId) { e.published = false; e.listed = false; }
     if (e.size > MAX_DOCUMENT_BYTES) { e.tooLarge = true; skipped++; continue; }
     try {
       const buf = fs.readFileSync(path.join(o.store, e.path));
@@ -380,9 +395,14 @@ async function publish (o, manifest) {
       const id = created && created.document && created.document.id;
       if (id !== e.sha256) throw new Error(`Hub returned id ${id}, expected ${e.sha256}`);
       e.documentId = id;
+      e.hub = hubId;
       e.published = true;
       if (o.publishList) {
-        await rpc(o, 'PublishDocument', [{ id, adminToken: token || undefined }]);
+        // Re-listing an already listed document needs the operator; the Hub
+        // reports `published` on held documents, so skip those.
+        const held = await rpc(o, 'GetDocument', [id]).catch(() => null);
+        const doc = held && (held.document || held);
+        if (!(doc && doc.published)) await rpc(o, 'PublishDocument', [{ id, adminToken: token || undefined }]);
         e.listed = true;
       }
       delete e.publishError;
@@ -392,6 +412,14 @@ async function publish (o, manifest) {
       failed++;
       e.publishError = err.message;
       console.error(`[TREX] publish ${e.id}: ${err.message}`);
+      if (/no room left for documents/i.test(err.message)) {
+        // Every later manual would fail the same way: stop and say how to make room.
+        console.error('[TREX] Hub document storage is full (DISK_ALLOCATION_MB). Raise it, e.g.\n' +
+          `  curl -X PUT ${o.hub}/settings/DISK_ALLOCATION_MB -H "Authorization: Bearer $(cat ${o.tokenFile})" ` +
+          "-H 'content-type: application/json' -d '{\"value\":8192}'\n" +
+          'then rerun publish; finished manuals are skipped.');
+        break;
+      }
     }
     saveManifest(o, manifest);
   }

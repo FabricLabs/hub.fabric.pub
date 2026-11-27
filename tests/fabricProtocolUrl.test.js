@@ -61,7 +61,7 @@ describe('fabricProtocolUrl', function () {
   it('decodeOpaqueFabricUri checks the author signature with a current core', function () {
     let fabricUri = null;
     try {
-      fabricUri = require('@fabric/core/functions/fabricUri');
+      fabricUri = require('@fabric/core/types/message');
     } catch (_) {
       this.skip();
     }

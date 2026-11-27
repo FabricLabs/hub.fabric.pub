@@ -141,8 +141,8 @@ const {
   DOCUMENT_PROVENANCE_TYPE,
   isDocumentContractDefinition,
   parseDocumentContractFrame
-} = require('@fabric/core/functions/documentRevisions');
-const { pubkeyXOnly } = require('@fabric/core/functions/pubkey');
+} = require('@fabric/core/types/document');
+const { pubkeyXOnly } = require('@fabric/core/types/key');
 const fabricMessageView = require('../functions/fabricMessageView');
 const { isHttpSharedModeEnabled } = require('../functions/httpSharedMode');
 const { mergeFabricPeersWithWebRtcRegistry } = require('../functions/mergeFabricPeersWithWebRtcRegistry');
@@ -611,7 +611,7 @@ class Hub extends Service {
     // Root Key — exclusive identity (xprv > seed > mnemonic). Mixed bags
     // from settings/local.js would otherwise follow Key's mnemonic-first path
     // and diverge from playnet / FABRIC_XPRV.
-    const { exclusiveOperatorKeySettings } = require('@fabric/core/functions/fabricOperatorIdentity');
+    const { exclusiveOperatorKeySettings } = require('@fabric/core/types/key').Operator;
     const exclusive = exclusiveOperatorKeySettings(this.settings.key);
     if (exclusive) {
       this.settings.key = Object.assign({}, {
@@ -4949,7 +4949,7 @@ class Hub extends Service {
         validators,
         threshold,
         undefined,
-        require('@fabric/core/functions/signingTags').SIDECHAIN_STATE
+        require('@fabric/core/types/key').TAGS.SIDECHAIN_STATE
       );
       if (!ok) {
         return { status: 'error', message: 'federationWitness invalid or insufficient' };
@@ -6046,6 +6046,9 @@ class Hub extends Service {
         };
       }
       // A dry run burns nothing, so it must not hand out a spend.
+      // A preview burn still returns the PSBT: the withdrawal request commits to
+      // this tip, and sealing the burn moves that digest. Broadcast refuses the
+      // signed transaction until the burn is in the sealed reserve.
       if (burnGate.skipped) {
         return {
           type: 'PrepareFederationVaultWithdrawalPsbtResult',
@@ -6055,6 +6058,9 @@ class Hub extends Service {
           conservation: burnGate.reserve || null,
           destSats: r.destSats
         };
+      }
+      if (burnGate.patches && r.psbtBase64) {
+        this._watchFederationVaultSpend(r.psbtBase64, request.requestId);
       }
       return {
         type: 'PrepareFederationVaultWithdrawalPsbtResult',
@@ -6067,6 +6073,85 @@ class Hub extends Service {
     } catch (e) {
       return { status: 'error', message: e && e.message ? e.message : String(e) };
     }
+  }
+
+  /**
+   * Remember vault inputs from a peg-out PSBT so broadcast can require the burn.
+   * @param {string} psbtBase64
+   * @param {string} requestId
+   * @private
+   */
+  _watchFederationVaultSpend (psbtBase64, requestId) {
+    const id = String(requestId || '').trim().toLowerCase();
+    if (!id || !psbtBase64) return;
+    let inputs = [];
+    try {
+      const bitcoin = require('bitcoinjs-lib');
+      const psbt = bitcoin.Psbt.fromBase64(String(psbtBase64));
+      inputs = (psbt.txInputs || []).map((input) => {
+        const txid = Buffer.from(input.hash).reverse().toString('hex');
+        return `${txid}:${input.index}`;
+      });
+    } catch (_) {
+      return;
+    }
+    if (!inputs.length) return;
+    const path = 'federation/vault-spend-watch.json';
+    let map = {};
+    try {
+      if (this.fs && typeof this.fs.readFile === 'function') {
+        const raw = this.fs.readFile(path);
+        if (raw) map = JSON.parse(String(raw));
+      }
+    } catch (_) {
+      map = {};
+    }
+    if (!map || typeof map !== 'object') map = {};
+    for (const key of inputs) map[key] = id;
+    try {
+      if (this.fs && typeof this.fs.publish === 'function') this.fs.publish(path, map);
+    } catch (_) {}
+  }
+
+  /**
+   * A transaction that spends a watched vault input needs that peg-out's burn
+   * in the sealed reserve. Other transactions are left alone.
+   * @param {string} hex raw transaction
+   * @returns {{ ok: true }|{ ok: false, error: string }}
+   * @private
+   */
+  _federationVaultSpendSealed (hex) {
+    let inputs = [];
+    try {
+      const bitcoin = require('bitcoinjs-lib');
+      const tx = bitcoin.Transaction.fromHex(String(hex || '').replace(/\s+/g, ''));
+      inputs = tx.ins.map((input) => {
+        const txid = Buffer.from(input.hash).reverse().toString('hex');
+        return `${txid}:${input.index}`;
+      });
+    } catch (_) {
+      return { ok: true };
+    }
+    let map = {};
+    try {
+      if (this.fs && typeof this.fs.readFile === 'function') {
+        const raw = this.fs.readFile('federation/vault-spend-watch.json');
+        if (raw) map = JSON.parse(String(raw));
+      }
+    } catch (_) {
+      map = {};
+    }
+    const watched = inputs.map((key) => map && map[key]).filter(Boolean);
+    if (!watched.length) return { ok: true };
+    if (!this._sidechainState) {
+      try { this._sidechainState = sidechainState.loadState(this.fs); } catch (_) {}
+    }
+    const reserve = Federation.readReserve((this._sidechainState && this._sidechainState.content) || {});
+    const sealed = new Set(
+      (reserve.withdrawals || []).map((w) => String(w.requestId || '').toLowerCase()).filter(Boolean)
+    );
+    if (watched.every((id) => sealed.has(String(id).toLowerCase()))) return { ok: true };
+    return { ok: false, error: 'peg-out burn is not sealed; refusing to broadcast the vault spend' };
   }
 
   /**
@@ -8715,6 +8800,8 @@ class Hub extends Service {
         return { status: 'error', message: 'adminToken required to broadcast (or enable regtest / publicDocumentOfferBroadcast).' };
       }
     }
+    const vaultSpend = this._federationVaultSpendSealed(hex);
+    if (!vaultSpend.ok) return { status: 'error', message: vaultSpend.error };
     try {
       const txid = await bitcoin._makeRPCRequest('sendrawtransaction', [hex]);
       await this._collectBitcoinStatus({ force: true }).catch(() => {});
@@ -15091,6 +15178,23 @@ class Hub extends Service {
       if (this.chain && typeof this.chain.start === 'function') {
         await this.chain.start();
       }
+      this._issueStartupAdminToken();
+  }
+
+  /**
+   * Sign the admin token while the store is still unconfigured. `scripts/hub.js`
+   * turns this on and writes the operator copy; setup later returns the same token.
+   */
+  _issueStartupAdminToken () {
+    const flag = String(process.env.FABRIC_HUB_STARTUP_ADMIN_TOKEN || '').trim().toLowerCase();
+    if (flag !== '1' && flag !== 'true') return;
+    if (!this.setup || typeof this.setup.issueStartupAdminToken !== 'function') return;
+    try {
+      const issued = this.setup.issueStartupAdminToken();
+      if (issued && issued.token) this.emit('startup-admin-token', issued);
+    } catch (err) {
+      console.warn('[HUB] [SETUP] Startup admin token was not created:', err && err.message ? err.message : err);
+    }
   }
 
   async _startPhase_bitcoin () {
@@ -17556,6 +17660,26 @@ class Hub extends Service {
         const durationYears = Number(config.durationYears || 4);
         const challengeCadence = config.challengeCadence || 'daily';
         const responseDeadline = config.responseDeadline || '10s';
+
+        let publishedStorage = null;
+        if (Array.isArray(config.blobHashes) && config.blobHashes.length) {
+          try {
+            const Storage = require('@fabric/core/services/storage');
+            publishedStorage = Storage.publish({
+              blobHashes: config.blobHashes,
+              documentId,
+              amountSats,
+              merkleRootHex: config.merkleRootHex || null,
+              challengeCadence,
+              responseDeadline
+            });
+          } catch (e) {
+            return fail(e && e.message ? e.message : 'storage publish failed');
+          }
+        }
+        const storageRootHex = publishedStorage
+          ? publishedStorage.merkleRootHex
+          : (config.merkleRootHex ? String(config.merkleRootHex).toLowerCase() : null);
         const desiredCopies = Math.max(1, Number(pending ? pending.config?.desiredCopies : config.desiredCopies) || 1);
         const ownerId = config.actorId || (this.agent && this.agent.identity && this.agent.identity.id) || null;
 
@@ -17581,7 +17705,7 @@ class Hub extends Service {
             }
             bondRecord = ch.createBounty({
               contractId: `pending:${documentId}`,
-              merkleRootHex: config.merkleRootHex || null,
+              merkleRootHex: storageRootHex,
               providerPubkeys,
               amountSats,
               epochs,
@@ -17608,7 +17732,8 @@ class Hub extends Service {
             responseDeadline,
             desiredCopies,
             created: new Date().toISOString(),
-            ...(config.merkleRootHex ? { merkleRootHex: String(config.merkleRootHex).toLowerCase() } : {}),
+            ...(storageRootHex ? { merkleRootHex: storageRootHex } : {}),
+            ...(publishedStorage ? { tree: publishedStorage.tree, blobTotal: publishedStorage.blobTotal, blobHashes: publishedStorage.blobHashes } : {}),
             ...(bondRecord ? { bond: bondRecord, custody: 'taproot-bounty' } : {}),
             ...(txid ? { txid } : {}),
             ...(verifiedInvoiceMeta && verifiedInvoiceMeta.invoiceAddress
@@ -17845,6 +17970,10 @@ class Hub extends Service {
             programDigest: computedDigest,
             created: new Date().toISOString(),
             validatedSteps: validation.stepsExecuted,
+            // A later vault spend of this program must carry the run commitment.
+            // The flag is not a Taproot input; this registry record has no vault yet.
+            spendPolicy: { requireProgramRun: true },
+            ...(validation.runCommitmentHex ? { runCommitmentHex: validation.runCommitmentHex } : {}),
             ...(txid ? { txid } : {}),
             ...(verifiedInvoiceMeta && verifiedInvoiceMeta.invoiceAddress
               ? {
@@ -17916,7 +18045,8 @@ class Hub extends Service {
         }
       });
 
-      // Re-run a persisted execution contract on the hub (returns trace; does not mutate contract file).
+      // Local operator run (returns trace; does not mutate the contract file).
+      // This is not a paid ComputeOffer: a bonded job is core `functions/computeJob`.
       // Params: ({ contractId: string } | contractId)
       this.http._registerMethod('RunExecutionContract', async (...params) => {
         const req = (params[0] && typeof params[0] === 'object') ? params[0] : {};
@@ -18019,7 +18149,7 @@ class Hub extends Service {
         const validators = this._distributedFederationValidatorsFromEnv();
         const threshold = this._distributedFederationThresholdEffective();
         if (validators.length > 0) {
-          const executionRunAttestation = require('@fabric/core/functions/executionRunAttestation');
+          const executionRunAttestation = require('@fabric/core/types/program');
           const programHash = req.programHash != null ? String(req.programHash) : '';
           if (!programHash) {
             return { status: 'error', message: 'programHash required when federation validators configured' };
@@ -18247,6 +18377,14 @@ class Hub extends Service {
       this.http._registerMethod('CreateNamedFederation', async (...params) => this._federationCall(params[0], async (f, req) => ({
         type: 'NamedFederation',
         federation: await f.create({ name: req.name, members: req.members, threshold: req.threshold, csvBlocks: req.csvBlocks })
+      })));
+      this.http._registerMethod('AddFederationSigner', async (...params) => this._federationCall(params[0], async (f, req) => ({
+        type: 'NamedFederation',
+        federation: await f.changeMembership(req.federationId, { add: req.pubkey })
+      })));
+      this.http._registerMethod('RemoveFederationSigner', async (...params) => this._federationCall(params[0], async (f, req) => ({
+        type: 'NamedFederation',
+        federation: await f.changeMembership(req.federationId, { remove: req.pubkey })
       })));
       this.http._registerMethod('AcceptFederationInvite', async (...params) => this._federationCall(params[0], async (f, req) => ({
         type: 'NamedFederation',

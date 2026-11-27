@@ -146,8 +146,8 @@ On first run (no `stores/hub/STATE` with `settings.IS_CONFIGURED`), Hub defers m
 1. **Welcome** — what Hub is, admin token is browser-only, how to reset (`npm run reset:stores`; tray **Reveal Hub data folder**).
 2. **Node** — name, optional LAN HTTP (`HTTP_SHARED_MODE`), document disk / cost-per-byte.
 3. **Bitcoin** — beginner knobs aligned with Jameson Lopp’s [Bitcoin Core Config Generator](https://jlopp.github.io/bitcoin-core-config-generator/) (preset, network, managed vs remote RPC, listen, prune vs txindex, dbcache, maxconnections, maxuploadtarget, optional Lightning). The Bitcoin step shows **one accordion group at a time**. Managed bitcoind defaults to **no transaction relay** (`-blocksonly=1` plus `-walletbroadcast=1`, so Hub wallet sends still go out; Core 29 has no `-txrelay` flag). Completing setup downloads pinned **Bitcoin Core 29.4** and (when requested) **Core Lightning** into `binaries/<platform>-<arch>/`.
-4. Hub creates and signs an admin token (Fabric Token, capability OP_IDENTITY), seeds Hub `STATE` collections + `peers/`, and shows a spinner for **at least 2.5s** while `GET /settings` reports `configured`.
-5. Token is returned to the first client only; next process boot reads `stores/hub/STATE` `.settings`.
+4. On process start, before setup is saved, Hub signs the admin token (Fabric Token, capability OP_IDENTITY) and writes it to `<userData>/hub-admin-token` (mode 0600). The desktop shell copies that token into OS secure storage. `FABRIC_HUB_DEFER_SETUP=1` skips this and leaves minting to the setup request. Completing setup reuses that token, seeds Hub `STATE` collections + `peers/`, and shows a spinner for **at least 2.5s** while `GET /settings` reports `configured`.
+5. The token is not stored in `STATE`. The next process boot reads `stores/hub/STATE` `.settings` and signs a new startup token only while the Hub is still unconfigured.
 6. Admin token authenticates `PUT /settings/:name` (Bearer header).
 7. Token is stored in client `localStorage`; client refreshes via `POST /settings/refresh` before expiry (1-year lifetime).
 

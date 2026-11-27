@@ -121,7 +121,7 @@ describe('Hub MarketService payment channels (Phase 4)', function () {
 
     // A broadcasts the revoked state; B's block hook detects it, builds justice, gossips a FraudProof
     // that carries an SPV inclusion proof when the host supplies the block header + txids.
-    const { merkleRootFromTxids } = require('@fabric/core/functions/bitcoinTxInclusion');
+    const { merkleRootFromTxids } = require('@fabric/core/types/block');
     const staleTxid = bitcoin.Transaction.fromHex(staleA.txHex).getId();
     const txids = [crypto.randomBytes(32).toString('hex'), staleTxid, crypto.randomBytes(32).toString('hex')];
     const header = Buffer.alloc(80);

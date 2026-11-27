@@ -461,7 +461,33 @@ module.exports = {
     passportOutdated: 'Update Passport to sign in to this Hub.',
     signInFailed: (reason) => `Passport sign-in failed${reason ? `: ${reason}` : ''}`,
     purpose: 'See the federations you sign for',
-    stillNoCosigner: 'Passport signed you in but did not share a cosigner key. Allow it in Passport and try again.'
+    stillNoCosigner: 'Passport signed you in but did not share a cosigner key. Allow it in Passport and try again.',
+    signatureNeeded: 'Your signature is needed',
+    waitingCount: (joined, n) => `${joined} of ${n} members have joined`
+  },
+
+  wallet: {
+    waitingTitle: 'Waiting for members',
+    readyTitle: 'Shared wallet',
+    declinedTitle: 'A member declined',
+    relayedTitle: 'Relayed by this Hub',
+    waitingBody: (joined, n) => `${joined} of ${n} members have joined. Deposits and payments stay closed until every member has joined.`,
+    declinedBody: 'A member declined, so this wallet will not open.',
+    relayedBody: 'This Hub is not a member. It passes messages along. The address is still the one every member derives from the contract.',
+    derived: 'Every member runs this federation contract and gets this same vault address.',
+    receive: 'Receive',
+    address: 'Vault address',
+    balance: (amount) => `Balance ${amount}`,
+    balanceUnknown: 'Balance unavailable',
+    proposals: 'Payment proposals',
+    proposalsNone: 'No payment proposals waiting.',
+    yourTurn: 'Your signature is needed.',
+    youSigned: 'You signed.',
+    progress: (text) => `${text} signatures`,
+    joined: 'Joined',
+    waitingMember: 'Waiting',
+    declinedMember: 'Declined',
+    proposalTo: (amount, dest) => `${amount} to ${dest}`
   },
 
   page: {
@@ -509,7 +535,7 @@ module.exports = {
       row: (amount, to) => `${amount} to ${to}`,
       progress: (text) => `${text} signatures`,
       youSigned: 'You signed',
-      yourTurn: 'Waiting for your signature. Sign it in Passport or GoonCitizen; they pick it up from this Hub’s mailbox.',
+      yourTurn: 'Waiting for your signature. Sign it from a linked signer. The request is in this Hub’s mailbox.',
       requestedBy: (who) => `Requested by ${who}`,
       fee: (amount) => `Fee ${amount}`
     },
@@ -528,6 +554,18 @@ module.exports = {
     },
     actions: {
       title: 'Operator actions'
+    },
+    membership: {
+      addTitle: 'Add a signer',
+      addHelp: 'Adds one Hub key and opens a new vault. The previous vault stays spendable by the previous signers.',
+      addKey: 'Signer pubkey',
+      addSubmit: 'Add signer',
+      added: 'Signer added. The other members are told.',
+      removeTitle: 'Remove a signer',
+      removeHelp: 'Removes one Hub key. An n-of-n vault still needs that signer to spend what it already holds.',
+      removeKey: 'Signer to remove',
+      removeSubmit: 'Remove signer',
+      removed: 'Signer removed. The other members are told.'
     }
   },
 

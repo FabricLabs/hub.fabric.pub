@@ -2,8 +2,9 @@
 
 /**
  * First-time setup service for Hub.
- * Creates and signs an admin token (client-only, never stored on server),
- * verifies admin auth via Token.verifySigned, and supports token refresh.
+ * Signs an admin token at process startup, and again when first-time setup is
+ * saved if startup did not sign one. The token is not written into Hub STATE.
+ * Verifies admin auth via Token.verifySigned, and supports token refresh.
  */
 
 const Token = require('@fabric/core/types/token');
@@ -59,6 +60,8 @@ class SetupService {
     this.fs = this.settings.fs;
     this._rootKey = this.settings.key;
     this._state = this.settings.state;
+    /** Token signed at startup, returned again when setup is saved. Not in STATE. */
+    this._startupAdminToken = null;
   }
 
   /**
@@ -203,8 +206,34 @@ class SetupService {
   }
 
   /**
-   * Create and sign an admin token. Token is returned to the client only; never stored on server.
-   * Only succeeds when not yet configured (first client).
+   * Sign the admin token for this process before first-time setup is saved.
+   * The Hub is still unconfigured; completing setup returns this same token.
+   * @returns {{token: string, configured: boolean, expiresAt: (number|undefined)}|null}
+   */
+  issueStartupAdminToken () {
+    const status = this.getSetupStatus();
+    if (status.configured) return null;
+    if (this._startupAdminToken && this._startupAdminToken.token) return this._startupAdminToken;
+    if (!this._rootKey) throw new Error('Signing key not available');
+
+    const tokenString = new Token({
+      capability: 'OP_IDENTITY',
+      issuer: this._rootKey,
+      subject: 'admin'
+    }).toSignedString();
+    const payload = Token.verifySigned(tokenString, this._rootKey);
+    this._startupAdminToken = {
+      token: tokenString,
+      configured: false,
+      expiresAt: payload && payload.exp ? payload.exp * 1000 : undefined
+    };
+    console.log('[HUB] [SETUP] Admin token created at startup. Hub stays unconfigured until setup is saved.');
+    return this._startupAdminToken;
+  }
+
+  /**
+   * Create and sign an admin token. A token already signed at startup is reused.
+   * Only succeeds when not yet configured (first client). Not written into STATE.
    * @param {Object} [initialConfig] Optional initial settings (NODE_NAME, etc.)
    * @returns {Promise<{token: string, configured: boolean, expiresAt: (number|undefined)}>}
    */
@@ -216,12 +245,15 @@ class SetupService {
 
     if (!this._rootKey) throw new Error('Signing key not available');
 
-    const adminToken = new Token({
+    const pending = this._startupAdminToken && this._startupAdminToken.token
+      ? this._startupAdminToken
+      : null;
+    const adminToken = pending ? null : new Token({
       capability: 'OP_IDENTITY',
       issuer: this._rootKey,
       subject: 'admin'
     });
-    const tokenString = adminToken.toSignedString();
+    const tokenString = pending ? pending.token : adminToken.toSignedString();
 
     // Apply initial config (no token storage)
     const settings = this._loadSettings();
@@ -240,9 +272,12 @@ class SetupService {
     const nextSettings = Object.fromEntries(withoutConfigured);
     if (this.fs) await this._saveSettings(nextSettings);
 
-    console.log('[HUB] [SETUP] Admin token created (client-only). Hub is now configured.');
+    this._startupAdminToken = null;
+    console.log('[HUB] [SETUP] Admin token created. Hub is now configured.');
 
-    const payload = Token.verifySigned(tokenString, this._rootKey);
+    const payload = pending
+      ? { exp: pending.expiresAt ? pending.expiresAt / 1000 : undefined }
+      : Token.verifySigned(tokenString, this._rootKey);
     return {
       token: tokenString,
       configured: true,

@@ -6,7 +6,7 @@
  */
 
 const Key = require('@fabric/core/types/key');
-const { generateMnemonic, importSeed } = require('@fabric/core/functions/accountKeys');
+const { generateMnemonic, importSeed } = require('@fabric/core/types/key').Accounts;
 const { hubServerKeys } = require('../functions/hubAccount');
 
 function fail (message) {

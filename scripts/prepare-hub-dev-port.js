@@ -122,8 +122,20 @@ async function main () {
   }
 
   if (!isSampleHubHttpServerOptions(j)) {
-    if (j && String(j.name || '') === 'hub.fabric.pub') {
-      // Real Hub already on port — ok for prestart; desktop will use external
+    if (j && String(j.name || '') === 'hub.fabric.pub' && process.env.FABRIC_HUB_ALLOW_SHARED_PORT !== '1') {
+      // Another Hub (often the desktop app on 127.0.0.1) already answers here. A second
+      // Hub binding 0.0.0.0 on the same port succeeds on macOS but never sees loopback
+      // traffic: requests to 127.0.0.1 keep reaching the other Hub.
+      fail(
+        [
+          '',
+          `[hub] Another Hub already answers on ${host}:${port}${j.contract && j.contract.id ? ` (contract ${String(j.contract.id).slice(0, 12)}…)` : ''}.`,
+          '[hub] Quit it (e.g. the Fabric Hub desktop app) or start this one on free ports:',
+          '[hub]   FABRIC_HUB_PORT=8090 FABRIC_PORT=7787 npm run start:fast',
+          `lsof -nP -iTCP:${port} -sTCP:LISTEN`,
+          ''
+        ].join('\n')
+      );
     }
     return;
   }

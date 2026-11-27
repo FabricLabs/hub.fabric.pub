@@ -19,6 +19,7 @@ const Service = require('@fabric/core/types/service');
 const Challenge = require('@fabric/core/types/challenge');
 const Bond = require('@fabric/core/types/bond');
 const Witness = require('@fabric/core/types/witness');
+const Storage = require('@fabric/core/services/storage');
 const { MILLISECONDS_PER_HOUR, MILLISECONDS_PER_DAY } = require('../constants');
 
 const { FraudProof } = Witness;
@@ -475,7 +476,7 @@ class ChallengeService extends Service {
     if (slice < 546) throw new Error(`createBounty: ${total} sats over ${epochCount} epochs is below dust per epoch`);
     const start = Math.max(0, Math.floor(Number(opts.startEpoch != null ? opts.startEpoch : this.epoch() + 1)));
     const seed = crypto.randomBytes(32);
-    const bounty = Bond.buildBounty({
+    const bounty = Storage.buildBounty({
       network: opts.network || this.settings.network,
       publisherPubkey,
       providerPubkeys: opts.providerPubkeys,

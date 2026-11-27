@@ -9,7 +9,7 @@
  * is ever written unsealed, and no mnemonic is kept.
  */
 
-const accountKeys = require('@fabric/core/functions/accountKeys');
+const accountKeys = require('@fabric/core/types/key').Accounts;
 
 const STORAGE_KEY = 'fabric.identity.local';
 const LOCAL_IDENTITY_PASSWORD_MIN = 8;

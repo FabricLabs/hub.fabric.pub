@@ -90,6 +90,20 @@ describe('fabricMessageRegistry', function () {
     }
   });
 
+  it('does not queue inventory or file send for a Hub opcode', function () {
+    const pending = registry.INNER_DOMAIN_PENDING_PROMOTION.map((row) => row.innerType);
+    for (const name of ['INVENTORY_REQUEST', 'INVENTORY_RESPONSE', 'FABRIC_DOCUMENT_OFFER', 'FABRIC_DOCUMENT_OFFER_RESPONSE', 'P2P_FILE_SEND']) {
+      assert.strictEqual(pending.includes(name), false, name);
+    }
+    assert.ok(pending.includes('Tombstone'));
+    assert.ok(pending.includes('WebRTCSignal'));
+    const file = registry.findOuterByName('P2P_FILE_SEND');
+    assert.strictEqual(file.opcodeDec, constants.P2P_FILE_SEND);
+    assert.strictEqual(file.encoding, registry.PayloadEncoding.fieldsLegacyJson);
+    assert.strictEqual(registry.findOuterByName('P2P_INVENTORY_REQUEST').opcodeDec, constants.P2P_INVENTORY_REQUEST);
+    assert.strictEqual(registry.findOuterByName('P2P_INVENTORY_RESPONSE').opcodeDec, constants.P2P_INVENTORY_RESPONSE);
+  });
+
   it('marks types core maps from legacy JSON as fields', function () {
     const Message = require('@fabric/core/types/message');
     for (const name of ['Ping', 'Pong', 'DocumentPublish', 'DocumentRequest', 'CONTRACT_PUBLISH', 'CONTRACT_MESSAGE']) {

@@ -6,7 +6,7 @@ const Key = require('@fabric/core/types/key');
 const {
   buildDocumentRevisionMessage,
   verifyDocumentProvenance
-} = require('@fabric/core/functions/documentRevisions');
+} = require('@fabric/core/types/document');
 const Hub = require('../services/hub');
 const documentContentKey = require('../functions/documentContentKey');
 

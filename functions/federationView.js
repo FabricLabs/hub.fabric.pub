@@ -2,10 +2,14 @@
 
 /**
  * @fileoverview Named federation view models for list and detail pages,
- * shared by Hub and GoonCitizen. Framework free and browser safe. Input is a
+ * shared by every client. Framework free and browser safe. Input is a
  * federation view as the Hub serves it (`GET /federations/:id`): `validators`
  * (compressed cosigner keys), `threshold`, `members`, `vaultAddress`, `utxos`,
  * optional `previous` vaults, and `withdrawals` whose `signers` are x-only keys.
+ *
+ * `walletView` is the participation model every client uses: a shared wallet
+ * whose vault address is what you get by running the federation contract, and
+ * whose payments move only after enough members have signed.
  */
 
 /** @private */
@@ -57,8 +61,8 @@ function shortKey (key) {
 }
 
 /**
- * Signer keys of a federation (`validators`), its descriptor, a GoonCitizen
- * group wallet (`keys`), or a group's proposed policy.
+ * Signer keys of a federation (`validators`), its descriptor, a group wallet
+ * (`keys`), or a group's proposed policy.
  * @param {Object} view
  * @returns {string[]}
  */
@@ -209,6 +213,73 @@ function withdrawalRows (view, viewerKey) {
 }
 
 /**
+ * Open payment proposals, as opposed to ones already broadcast, declined, or failed.
+ * @param {Object} row A withdrawal row from {@link withdrawalRows}
+ * @returns {boolean}
+ * @private
+ */
+function proposalOpen (row) {
+  return !!row && !row.txid && !CLOSED_WITHDRAWAL.has(String(row.status || ''));
+}
+
+/**
+ * Shared-wallet view of a federation, for every client.
+ *
+ * The vault address is the output of the federation contract: the same
+ * validators, threshold, and network produce the same address for every
+ * member. Spending stays closed until every member has joined, and a payment
+ * is a proposal that moves only after enough members have signed.
+ *
+ * A group wallet that already has an address and keys, and no member list, is
+ * already past joining, so its phase is `ready`.
+ *
+ * @param {Object} view Federation view, or a group wallet `{ address, keys, threshold }`
+ * @param {string} [viewerKey] The reader's cosigner key
+ * @returns {Object}
+ */
+function walletView (view, viewerKey) {
+  const v = view || {};
+  const summary = federationSummary(v);
+  const n = signerList(v).length;
+  const m = Math.max(1, Number(v.threshold) || 1);
+  const status = v.status || null;
+  const hasMembers = Array.isArray(v.members) && v.members.length > 0;
+  const formed = !status && !hasMembers && !!(v.vaultAddress || v.address);
+  const members = signerRows(v, viewerKey).map((row) => {
+    let participation = 'waiting';
+    if (row.status === 'declined') participation = 'declined';
+    else if (row.status === 'accepted' || status === 'active' || formed) participation = 'joined';
+    return Object.assign({}, row, { participation });
+  });
+  const anyDeclined = members.some((row) => row.participation === 'declined');
+  let phase = 'waiting';
+  if (status === 'relayed') phase = 'relayed';
+  else if (status === 'declined' || (status !== 'active' && anyDeclined)) phase = 'declined';
+  else if (status === 'active' || formed || (n > 0 && members.length > 0 && members.every((row) => row.participation === 'joined'))) phase = 'ready';
+
+  const withdrawals = withdrawalRows(v, viewerKey);
+  const proposals = withdrawals.filter(proposalOpen);
+  const vault = vaultRows(v)[0] || null;
+  return {
+    phase,
+    id: summary.id,
+    title: summary.title,
+    network: summary.network,
+    href: summary.href,
+    m,
+    n,
+    threshold: n ? `${m} of ${n}` : `${m} of n`,
+    members,
+    joined: members.filter((row) => row.participation === 'joined').length,
+    waiting: members.filter((row) => row.participation === 'waiting').length,
+    vault: vault ? { address: vault.address, balanceSats: vault.balanceSats, error: vault.error } : null,
+    proposals,
+    awaitingYou: proposals.filter((row) => row.canSign).length,
+    youAreMember: members.some((row) => row.you)
+  };
+}
+
+/**
  * Header facts for a federation page or list row.
  * @param {Object} view
  * @returns {Object}
@@ -247,5 +318,6 @@ module.exports = {
   signerRows,
   vaultRows,
   withdrawalRows,
+  walletView,
   federationSummary
 };

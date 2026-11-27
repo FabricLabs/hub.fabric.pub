@@ -38,7 +38,7 @@ function loadCore () {
     return {
       Coinjoin: require('@fabric/core/types/coinjoin'),
       Bond: require('@fabric/core/types/bond'),
-      CoinjoinBook: require('@fabric/core/types/coinjoinBook'),
+      CoinjoinBook: require('@fabric/core/types/coinjoin').CoinjoinBook,
       CoinjoinTakerRound: rounds.CoinjoinTakerRound,
       CoinjoinMakerRound: rounds.CoinjoinMakerRound
     };

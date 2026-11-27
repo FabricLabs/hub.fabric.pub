@@ -188,7 +188,7 @@ describe('FederationsService (in-memory mesh)', function () {
 describe('named federation mailbox', function () {
   const Message = require('@fabric/core/types/message');
   const Federation = require('@fabric/core/types/federation');
-  const { encodeFabricUri, decodeFabricUri } = require('@fabric/core/functions/fabricUri');
+  const { encodeFabricUri, decodeFabricUri } = require('@fabric/core/types/message');
 
   function frame (key, body) {
     const msg = Message.fromVector(['CONTRACT_MESSAGE', JSON.stringify(body)]);
@@ -477,7 +477,7 @@ describe('declined withdrawals', function () {
 describe('federation pages by viewer', function () {
   const Message = require('@fabric/core/types/message');
   const Federation = require('@fabric/core/types/federation');
-  const { encodeFabricUri } = require('@fabric/core/functions/fabricUri');
+  const { encodeFabricUri } = require('@fabric/core/types/message');
 
   function frame (key, body) {
     const msg = Message.fromVector(['CONTRACT_MESSAGE', JSON.stringify(body)]);
@@ -574,5 +574,41 @@ describe('federation pages by viewer', function () {
     assert.strictEqual(found.federationId, created.id);
     assert.strictEqual(found.fabric, all.messages[0].fabric);
     assert.strictEqual(hub.frameById('00'.repeat(32)), null);
+  });
+
+  it('keeps the previous vault when a signer is removed, and ignores a forged successor', async function () {
+    const { hubs } = mesh(3);
+    await Promise.all(hubs.map((h) => h.start()));
+    const [a, b, c] = hubs;
+    const created = await a.create({
+      name: 'Seal',
+      threshold: 3,
+      members: [{ pubkey: b.pubkey }, { pubkey: c.pubkey }]
+    });
+    await b.respond(created.id, true);
+    await c.respond(created.id, true);
+    await settle(hubs);
+    assert.strictEqual(created.descriptor.internalKeyMode, 'musig2');
+
+    await assert.rejects(a.changeMembership(created.id, { add: a.pubkey }), /already a signer/);
+    const removed = await a.changeMembership(created.id, { remove: c.pubkey });
+    await settle(hubs);
+    assert.notStrictEqual(removed.id, created.id);
+    assert.strictEqual(removed.descriptor.internalKeyMode, 'musig2');
+    assert.strictEqual(removed.descriptor.validators.length, 2);
+    assert.strictEqual(removed.previous[0].id, created.id);
+    assert.strictEqual(removed.previous[0].vaultAddress, created.vaultAddress);
+    const atB = b.list().find((v) => v.id === removed.id);
+    assert.ok(atB, 'the other hub adopted the successor');
+    assert.strictEqual(atB.previous[0].vaultAddress, created.vaultAddress);
+
+    const { membershipMessage } = require('../functions/federationMembership');
+    const forged = membershipMessage(created.descriptor, { remove: b.pubkey });
+    forged.descriptor = Object.assign({}, forged.descriptor, { threshold: 1 });
+    forged.federationId = 'ab'.repeat(32);
+    forged.contract = forged.federationId;
+    b.handleContractMessage(forged, a.pubkey.slice(2));
+    await settle(hubs);
+    assert.strictEqual(b.list().filter((v) => (v.previous || []).some((p) => p.id === created.id)).length, 1);
   });
 });
