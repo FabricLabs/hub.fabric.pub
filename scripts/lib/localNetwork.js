@@ -15,7 +15,7 @@
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 
 const REPO = path.join(__dirname, '..', '..');
 const HUB_SCRIPT = path.join(REPO, 'scripts', 'playnet-hub-with-settings.js');
@@ -57,7 +57,7 @@ const NETWORKS = Object.freeze({
     base: 30000,
     seed: true,
     beaconIntervalMs: 10000,
-    extraParams: ['-dnsseed=0', '-fallbackfee=0.0002', '-maxtxfee=10', '-incrementalrelayfee=0']
+    extraParams: ['-dnsseed=0', '-fallbackfee=0.00001', '-incrementalrelayfee=0']
   },
   signet: {
     base: 31000,
@@ -65,7 +65,21 @@ const NETWORKS = Object.freeze({
     beaconIntervalMs: 0,
     // Public chains sync from the internet; pruned (MiB) so each instance stays small.
     prune: 550,
-    extraParams: ['-fallbackfee=0.0002']
+    extraParams: ['-fallbackfee=0.00001']
+  },
+  // BIP 95. No DNS seeds, so every instance connects to the announced nodes.
+  // P2P is 18353 (BIP 95 0.2.0). Pinned Bitcoin Core 29.4 does not accept -testnet5 yet.
+  testnet5: {
+    base: 33000,
+    seed: false,
+    beaconIntervalMs: 0,
+    prune: 550,
+    extraParams: ['-fallbackfee=0.00001', '-dnsseed=0'],
+    bitcoinPeers: [
+      'wormer.libbitcoin.net:18353',
+      'carmine.libbitcoin.net:18353',
+      'lapis.erisian.com.au:18353'
+    ]
   },
   mainnet: {
     base: 32000,
@@ -97,6 +111,27 @@ function networkProfile (network) {
   const p = NETWORKS[String(network || '').toLowerCase()];
   if (!p) throw new Error(`Unknown network "${network}" (expected ${Object.keys(NETWORKS).join(', ')})`);
   return Object.assign({ name: String(network).toLowerCase() }, p);
+}
+
+/**
+ * Bitcoin peers an instance dials with `-connect`. Announced peers (a public
+ * chain with no DNS seeds) go to every instance. Remote Hubs are dialed only
+ * by the seed, which is the only node that talks to them at boot.
+ * @param {object} profile network profile
+ * @param {Object} [opts]
+ * @param {boolean} [opts.isSeed]
+ * @param {string[]} [opts.remotePeers]
+ * @returns {string[]}
+ */
+function bitcoinPeersFor (profile, opts = {}) {
+  const announced = Array.isArray(profile && profile.bitcoinPeers) ? profile.bitcoinPeers : [];
+  const remote = opts.isSeed && Array.isArray(opts.remotePeers) ? opts.remotePeers : [];
+  const out = [];
+  for (const peer of remote.concat(announced)) {
+    const name = String(peer || '').trim();
+    if (name && !out.includes(name)) out.push(name);
+  }
+  return out;
 }
 
 /**
@@ -187,23 +222,34 @@ function ensureInstanceKey (dir) {
  * Settings fragment merged over `settings/local.js` by `playnet-hub-with-settings.js`.
  * @param {object} opts
  * @param {boolean} [opts.mine=true] run the seed's Beacon miner (off on a shared public chain)
+ * @param {string[]} [opts.redialPeers] Fabric peers the Hub keeps dialing but skips at boot
  * @returns {object}
  */
 function buildFragment (opts) {
-  const { network, instance, dir, key, seedPort, fabricPeers, bitcoinPeers, mine = true } = opts;
+  const { network, instance, dir, key, seedPort, fabricPeers, redialPeers, bitcoinPeers, mine = true } = opts;
   const profile = networkProfile(network);
   const ports = instance.ports;
   const isSeed = instance.name === 'seed';
   const extra = profile.extraParams.slice();
   if (isSeed) extra.push('-bind=127.0.0.1');
-  if (seedPort && !isSeed) extra.push(`-addnode=127.0.0.1:${seedPort}`);
-  for (const peer of bitcoinPeers || []) extra.push(`-addnode=${peer}`);
+  // -connect, not -addnode: bitcoind also redials whoever it remembers in
+  // peers.dat, which put a private chain onto the public playnet node.
+  const connects = [];
+  if (seedPort && !isSeed) connects.push(`127.0.0.1:${seedPort}`);
+  for (const peer of bitcoinPeers || []) connects.push(peer);
+  if (connects.length) {
+    for (const peer of connects) extra.push(`-connect=${peer}`);
+  } else if (profile.seed) {
+    extra.push('-connect=0');
+  }
   return {
     title: instance.label,
     alias: instance.name,
     port: ports.fabric,
     interface: '127.0.0.1',
     peers: fabricPeers || [],
+    // Not dialed at boot (deploy staggers those handshakes), but redialed whenever the session drops.
+    redialPeers: redialPeers || [],
     // Busy public Hubs can sit silent for 20 s or more mid-handshake (core's default idle timeout is 5 s).
     connectTimeout: 60000,
     path: dir,
@@ -331,6 +377,31 @@ async function bootstrapAdmin (port, nodeName, tokenFile, opts = {}) {
   throw new Error(`POST /settings on ${port} failed: ${r.status} ${r.raw}`);
 }
 
+/**
+ * Re-sign an instance's saved admin token when it no longer verifies against
+ * the identity key its `key.json` derives to (a core with another identity
+ * path). Setup won't issue a second token once the Hub is configured.
+ * @param {{ xprv: string }} key the instance key from {@link ensureInstanceKey}
+ * @param {string} tokenFile
+ * @param {string} network
+ * @returns {string|null} the new token, or null when the saved one still verifies (or none is saved)
+ */
+function refreshAdminToken (key, tokenFile, network) {
+  let saved = '';
+  try { saved = fs.readFileSync(tokenFile, 'utf8').trim(); } catch (_) { return null; }
+  if (!saved || !key || !key.xprv) return null;
+  const Key = require('@fabric/core/types/key');
+  const Token = require('@fabric/core/types/token');
+  const { hubServerKeys } = require(path.join(REPO, 'functions', 'hubAccount'));
+  const { isOperatorAdminToken } = require(path.join(REPO, 'functions', 'operatorAdminToken'));
+  const { identity } = hubServerKeys({ _rootKey: new Key({ xprv: key.xprv }), settings: { network } });
+  if (!identity || isOperatorAdminToken(saved, [identity])) return null;
+  const token = new Token({ capability: 'OP_IDENTITY', issuer: identity, subject: 'admin' }).toSignedString();
+  fs.writeFileSync(tokenFile, token + '\n', { mode: 0o600 });
+  fs.chmodSync(tokenFile, 0o600);
+  return token;
+}
+
 function pidAlive (pid) {
   if (!pid) return false;
   try {
@@ -394,6 +465,64 @@ async function stopDetached (dir, timeoutMs = 45000) {
   return true;
 }
 
+/**
+ * Pids of the `bitcoind` processes in a `ps -Ao pid=,args=` listing that run on `datadir`.
+ * @param {string} listing
+ * @param {string} datadir
+ * @returns {number[]}
+ */
+function bitcoindPidsFromPs (listing, datadir) {
+  const flag = `-datadir=${datadir}`;
+  const pids = [];
+  for (const line of String(listing || '').split('\n')) {
+    const m = line.match(/^\s*(\d+)\s+(.+)$/);
+    if (!m) continue;
+    const args = m[2];
+    // The executable path may hold spaces; it ends where the first option starts.
+    const executable = args.split(/\s+-/)[0].trim();
+    if (!/^bitcoind(\.exe)?$/.test(path.basename(executable))) continue;
+    const at = args.indexOf(flag);
+    if (at < 0) continue;
+    const next = args.charAt(at + flag.length);
+    if (next && !/\s/.test(next)) continue;
+    pids.push(Number(m[1]));
+  }
+  return pids;
+}
+
+function listProcesses () {
+  if (process.platform === 'win32') return Promise.resolve('');
+  return new Promise((resolve) => {
+    execFile('ps', ['-ww', '-Ao', 'pid=,args='], { maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
+      resolve(err ? '' : String(stdout));
+    });
+  });
+}
+
+/**
+ * Stop every `bitcoind` running on the instance's `bitcoin-datadir`. The Hub
+ * stops a bitcoind it spawned, but not one it attached to or one orphaned
+ * when the Hub was killed.
+ * @param {string} dir instance directory
+ * @param {number} [timeoutMs=120000]
+ * @returns {Promise<number>} how many were stopped
+ */
+async function stopBitcoind (dir, timeoutMs = 120000) {
+  const datadir = path.join(dir, 'bitcoin-datadir');
+  const pids = bitcoindPidsFromPs(await listProcesses(), datadir).filter(pidAlive);
+  // SIGTERM only: bitcoind flushes its chainstate on the way out, and SIGKILL can corrupt it.
+  for (const pid of pids) {
+    try { process.kill(pid, 'SIGTERM'); } catch (_) {}
+  }
+  const t0 = Date.now();
+  while (pids.some(pidAlive) && Date.now() - t0 < timeoutMs) await sleep(500);
+  const running = pids.filter(pidAlive);
+  if (running.length) {
+    throw new Error(`bitcoind ${running.join(', ')} (${datadir}) is still shutting down; wait for it or stop it by hand`);
+  }
+  return pids.length;
+}
+
 module.exports = {
   REPO,
   HUB_SCRIPT,
@@ -402,6 +531,7 @@ module.exports = {
   STRIPPED_ENV,
   sleep,
   networkProfile,
+  bitcoinPeersFor,
   instancePorts,
   instancesFor,
   networkRoot,
@@ -414,8 +544,11 @@ module.exports = {
   waitHttp,
   waitBitcoinOnline,
   bootstrapAdmin,
+  refreshAdminToken,
   pidAlive,
   readPid,
   startDetached,
-  stopDetached
+  stopDetached,
+  bitcoindPidsFromPs,
+  stopBitcoind
 };

@@ -84,13 +84,33 @@ describe('fabricMessageRegistry', function () {
     assert.ok(types.includes('FederationContractInvite'));
     assert.ok(types.includes('MissionBroadcast'));
     assert.ok(types.includes('GameStateSnapshot'), 'GameStateSnapshot from core applicationNamespaces');
-    try {
-      const core = require('@fabric/core/functions/applicationNamespaces');
-      for (const key of Object.keys(core.CONTRACT_BODY_TYPES)) {
-        assert.ok(types.includes(key), `missing core CONTRACT_BODY_TYPES.${key}`);
-      }
-    } catch (_) {
-      // Linked core without applicationNamespaces — meta fallback still covers GameStateSnapshot.
+    const core = require('@fabric/core/functions/applicationNamespaces');
+    for (const key of Object.keys(core.CONTRACT_BODY_TYPES)) {
+      assert.ok(types.includes(key), `missing core CONTRACT_BODY_TYPES.${key}`);
+    }
+  });
+
+  it('does not queue inventory or file send for a Hub opcode', function () {
+    const pending = registry.INNER_DOMAIN_PENDING_PROMOTION.map((row) => row.innerType);
+    for (const name of ['INVENTORY_REQUEST', 'INVENTORY_RESPONSE', 'FABRIC_DOCUMENT_OFFER', 'FABRIC_DOCUMENT_OFFER_RESPONSE', 'P2P_FILE_SEND']) {
+      assert.strictEqual(pending.includes(name), false, name);
+    }
+    assert.ok(pending.includes('Tombstone'));
+    assert.ok(pending.includes('WebRTCSignal'));
+    const file = registry.findOuterByName('P2P_FILE_SEND');
+    assert.strictEqual(file.opcodeDec, constants.P2P_FILE_SEND);
+    assert.strictEqual(file.encoding, registry.PayloadEncoding.fieldsLegacyJson);
+    assert.strictEqual(registry.findOuterByName('P2P_INVENTORY_REQUEST').opcodeDec, constants.P2P_INVENTORY_REQUEST);
+    assert.strictEqual(registry.findOuterByName('P2P_INVENTORY_RESPONSE').opcodeDec, constants.P2P_INVENTORY_RESPONSE);
+  });
+
+  it('marks types core maps from legacy JSON as fields', function () {
+    const Message = require('@fabric/core/types/message');
+    for (const name of ['Ping', 'Pong', 'DocumentPublish', 'DocumentRequest', 'CONTRACT_PUBLISH', 'CONTRACT_MESSAGE']) {
+      const row = registry.OUTER_WIRE_TYPES.find((r) => r.name === name);
+      assert.ok(row, name);
+      assert.strictEqual(row.encoding, registry.PayloadEncoding.fieldsLegacyJson, name);
+      assert.ok(Message.LEGACY_BODY_TYPES.includes(Message.canonicalTypeName(row.opcodeDec)), name);
     }
   });
 });

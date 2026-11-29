@@ -98,6 +98,19 @@ describe('federationVault', () => {
     assert.strictEqual(r.amountSats, 25000);
   });
 
+  it('a named federation uses the descriptor mode instead of the Beacon nums default', () => {
+    assert.strictEqual(
+      federationVault.internalKeyModeForDescriptor({ internalKeyMode: 'musig2' }, {}, {}),
+      'musig2'
+    );
+    assert.strictEqual(
+      federationVault.internalKeyModeForDescriptor({ internalKeyMode: 'nums' }, {}, {}),
+      'nums'
+    );
+    assert.strictEqual(federationVault.internalKeyModeForDescriptor({}, {}, {}), 'nums');
+    assert.strictEqual(federationVault.resolveFederationInternalKeyMode({}, {}), 'nums');
+  });
+
   it('resolveFederationInternalKeyMode defaults to nums', () => {
     assert.strictEqual(federationVault.normalizeFederationInternalKeyMode(undefined), 'nums');
     assert.strictEqual(federationVault.normalizeFederationInternalKeyMode('MUSIG2'), 'musig2');

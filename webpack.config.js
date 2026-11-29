@@ -116,7 +116,9 @@ module.exports = (env, argv) => {
     ]
   },
   resolve: {
-    extensions: ['.js', '.jsx'],
+    // `.json` matches Node: @fabric/core contracts require extensionless
+    // settings (`../settings/test` → settings/test.json).
+    extensions: ['.js', '.jsx', '.json'],
     // Prefer CJS over ESM when resolving package exports (avoids secp256k1 "exports is not defined"
     // and react-router@7 `.mjs` interop failures under webpack).
     // 'browser' before 'node' so @noble/hashes uses crypto.js not cryptoNode.js (avoids node:crypto error)
@@ -157,9 +159,16 @@ module.exports = (env, argv) => {
       'noise-protocol-stream/noise-stream': false
     },
     fallback: {
-      // @fabric/core/functions/fabricNativeAccel lazy-requires fs only on Node; stub in browser bundle
+      // @fabric/core/functions/fabricNativeAccel lazy-requires fs only on Node; stub in browser bundle.
+      // Key's wallet-file fallback pulls fabricWalletIdentity → Environment, which use os.homedir()
+      // on Node. The browser never calls that path.
       "fs": false,
       "net": false,
+      "os": false,
+      // Program isolation uses worker_threads only on Node. The browser bundle
+      // starts a blob Worker and must not pull the Node module into the graph.
+      "child_process": false,
+      "worker_threads": false,
       "crypto": browserCrypto,
       "node:crypto": browserCrypto,
       "path": require.resolve("path-browserify"),

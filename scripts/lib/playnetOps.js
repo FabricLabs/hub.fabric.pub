@@ -116,7 +116,7 @@ function loadPeerKeySettings (opts = {}) {
     : true;
 
   try {
-    const { resolveFabricOperatorKeySettings } = require('@fabric/core/functions/fabricOperatorIdentity');
+    const { resolveFabricOperatorKeySettings } = require('@fabric/core/types/key').Operator;
     const resolved = resolveFabricOperatorKeySettings(process.env, {
       allowWalletFallback: allowWallet
     });
@@ -128,7 +128,7 @@ function loadPeerKeySettings (opts = {}) {
   }
 
   try {
-    const { keySettingsFromEnv } = require('@fabric/core/functions/fabricKeyMaterial');
+    const { keySettingsFromEnv } = require('@fabric/core/types/key').Material;
     const fromEnv = keySettingsFromEnv(process.env);
     if (fromEnv && (fromEnv.xprv || fromEnv.seed || fromEnv.mnemonic)) return fromEnv;
   } catch (err) {
