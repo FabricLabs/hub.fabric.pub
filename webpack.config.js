@@ -116,7 +116,9 @@ module.exports = (env, argv) => {
     ]
   },
   resolve: {
-    extensions: ['.js', '.jsx'],
+    // `.json` matches Node: @fabric/core contracts require extensionless
+    // settings (`../settings/test` → settings/test.json).
+    extensions: ['.js', '.jsx', '.json'],
     // Prefer CJS over ESM when resolving package exports (avoids secp256k1 "exports is not defined"
     // and react-router@7 `.mjs` interop failures under webpack).
     // 'browser' before 'node' so @noble/hashes uses crypto.js not cryptoNode.js (avoids node:crypto error)
