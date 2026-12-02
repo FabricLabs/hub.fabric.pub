@@ -5,7 +5,7 @@ const { MessageChannel } = require('worker_threads');
 const { describe, it, beforeEach } = require('mocha');
 const { FIXTURE_SEED } = require('@fabric/core/constants');
 const { importSeed, deriveAccount } = require('@fabric/core/types/key').Accounts;
-const { signAssertion, readChallenge } = require('@fabric/core/types/passport');
+const { signAssertion, readChallenge, pairwiseIdentityKey } = require('@fabric/core/types/passport');
 const { createPassportRelyingParty } = require('@fabric/http/functions/passportRelyingParty');
 const { probePassport, loginWithPassport } = require('../functions/passportSiteLogin');
 const {
@@ -113,7 +113,9 @@ describe('Passport site login (v2)', function () {
     const result = await loginWithPassport({ window: win, fetch: hub.fetch });
     assert.strictEqual(result.ok, true, result.error);
     const expected = deriveAccount(MASTER, { account: 0, network: 'regtest' });
-    assert.strictEqual(result.session.identity.pubkey, expected.identity.pubkey);
+    // Passport signs in with this site's own identity, not the account key (core M7).
+    assert.strictEqual(result.session.identity.pubkey, pairwiseIdentityKey(expected.identity.key, { origin: ORIGIN }).pubkey);
+    assert.notStrictEqual(result.session.identity.pubkey, expected.identity.pubkey);
     assert.strictEqual(result.session.wallet, undefined);
     assert.strictEqual(result.identity.wallet, null);
     assert.strictEqual(getPassportSession().identity.id, result.session.identity.id);

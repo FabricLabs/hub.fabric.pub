@@ -813,7 +813,7 @@ describe('@fabric/hub', function () {
       describe('Passport v2 sessions', function () {
         const { FIXTURE_SEED } = require('@fabric/core/constants');
         const { importSeed, deriveAccount } = require('@fabric/core/types/key').Accounts;
-        const { signAssertion } = require('@fabric/core/types/passport');
+        const { signAssertion, pairwiseIdentityKey } = require('@fabric/core/types/passport');
         const MASTER = importSeed(FIXTURE_SEED);
 
         function cookieFrom (response, name) {
@@ -848,7 +848,8 @@ describe('@fabric/hub', function () {
         it('challenge → assertion → /sessions/current → sign out', async function () {
           const { session, account } = await signIn();
           assert.strictEqual(session.status, 200, JSON.stringify(session.body));
-          assert.strictEqual(session.body.session.identity.pubkey, account.identity.pubkey.toLowerCase());
+          // One identity per site (core `pairwiseIdentityKey`).
+          assert.strictEqual(session.body.session.identity.pubkey, pairwiseIdentityKey(account.identity.key, { origin: baseUrl }).pubkey);
           assert.strictEqual(session.body.session.signer, 'passport');
           assert.strictEqual(session.body.session.wallet, undefined, 'no wallet without consent');
           assert.strictEqual(session.body.token, undefined, 'browser clients get a cookie, not a token');

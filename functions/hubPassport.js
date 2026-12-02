@@ -101,7 +101,8 @@ function mountHubPassport (hub, opts = {}) {
         err.status = 409;
         throw err;
       }
-      return signAssertion({ challenge, origin, signer: 'hub', network }, account.identity.key);
+      // The Hub signs its own operator in as itself: the main identity, not a per-site one.
+      return signAssertion({ challenge, origin, signer: 'hub', network, identity: 'main' }, account.identity.key);
     }
     : undefined;
 
