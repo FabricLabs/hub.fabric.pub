@@ -113,6 +113,7 @@
     "review:coverage": "npm run make:coverage && http-server -p 8000 reports/coverage",
     "prestart": "node scripts/prepare-hub-dev-port.js",
     "start": "npm run build && node scripts/hub.js",
+    "setup": "node scripts/cli.js setup --data .",
     "start:fast": "node scripts/prepare-hub-dev-port.js && node scripts/hub.js",
     "verify:noise-handshake": "node scripts/verify-noise-handshake.js",
     "reset:stores": "node scripts/reset-hub-stores.js",
