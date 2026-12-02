@@ -813,7 +813,7 @@ describe('@fabric/hub', function () {
       describe('Passport v2 sessions', function () {
         const { FIXTURE_SEED } = require('@fabric/core/constants');
         const { importSeed, deriveAccount } = require('@fabric/core/types/key').Accounts;
-        const { signAssertion } = require('@fabric/core/functions/passport');
+        const { signAssertion } = require('@fabric/core/types/passport');
         const MASTER = importSeed(FIXTURE_SEED);
 
         function cookieFrom (response, name) {
@@ -1067,7 +1067,7 @@ describe('@fabric/hub', function () {
         assert.ok(String(r.body.result.message).toLowerCase().includes('peer'), r.body.result.message);
       });
 
-      it('RequestPeerInventory with HTLC options still requires connected peer', async function () {
+      it('RequestPeerInventory through a relay still requires connected peer', async function () {
         const probe = await makeRequest('POST', '/services/rpc', {
           jsonrpc: '2.0',
           id: 1,
@@ -1082,7 +1082,6 @@ describe('@fabric/hub', function () {
           id: 401,
           method: 'RequestPeerInventory',
           params: ['127.0.0.1:59998', 'documents', {
-            buyerRefundPublicKey: '02' + 'a'.repeat(64),
             inventoryRelayTtl: 3,
             inventoryTarget: 'fabric-peer-id-placeholder-test'
           }]

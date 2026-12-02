@@ -185,6 +185,8 @@ async function waitForMainUIPostSetup (page, timeoutMs = 45000) {
     await sandbox.browser.click('[data-testid="hub-onboarding-next"]');
     await sandbox.browser.waitForSelector('[data-testid="hub-onboarding-next"]', { timeout: 10000 });
     await sandbox.browser.click('[data-testid="hub-onboarding-next"]');
+    await sandbox.browser.waitForSelector('[data-testid="hub-onboarding-next"]', { timeout: 10000 });
+    await sandbox.browser.click('[data-testid="hub-onboarding-next"]');
     await sandbox.browser.waitForSelector('[data-testid="hub-onboarding-complete-setup"]', { timeout: 10000 });
     await toggleOffCheckboxByTestId(sandbox.browser, 'hub-onboarding-bitcoin-managed');
     await toggleOffCheckboxByTestId(sandbox.browser, 'hub-onboarding-lightning-managed');

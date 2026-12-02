@@ -110,7 +110,7 @@ function enterDataDir (dataDir) {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   process.chdir(dataDir);
   if (!process.env.FABRIC_HUB_APP_ROOT) process.env.FABRIC_HUB_APP_ROOT = PACKAGE_ROOT;
-  require('@fabric/core/functions/fabricHomeEnv').loadFabricHomeEnv();
+  require('@fabric/core/types/environment').loadFabricHomeEnv();
 }
 
 function hubStoreDir (settings, dataDir) {
@@ -461,6 +461,16 @@ async function commandSetup (flags) {
   let answers;
   try {
     if (ask.interactive) process.stderr.write(`Setting up the Fabric Hub in ${ctx.dataDir}\n\n`);
+    const { getManagedBinariesStatus } = require('../functions/hubManagedBinaries');
+    const {
+      collectHubSystemChecks,
+      formatSystemCheckReport,
+      setupBlockedBySystemChecks
+    } = require('../functions/hubSystemChecks');
+    const checks = await collectHubSystemChecks(getManagedBinariesStatus());
+    process.stderr.write(formatSystemCheckReport(checks) + '\n\n');
+    const blocked = setupBlockedBySystemChecks(checks, flags);
+    if (blocked) throw new CliError(blocked);
     answers = await collectSetupAnswers(flags, ask);
     const { buildHubSetupInitialConfig } = require('../libs/hub-operator/hubBitcoinSetup');
     const config = buildHubSetupInitialConfig(answers.body);
@@ -516,7 +526,7 @@ async function commandSetup (flags) {
 
   let tokenPath = null;
   if (answers.saveToken && token) {
-    tokenPath = require('@fabric/core/functions/fabricHomeEnv').writeHubAdminToken(token);
+    tokenPath = require('@fabric/core/types/environment').writeHubAdminToken(token);
   }
   const onion = body.TOR_ENABLE ? onionAddressFor(ctx) : null;
 
@@ -544,9 +554,9 @@ async function commandToken (flags) {
   if (!isConfigured(ctx.setup)) warn('this Hub is not set up yet; setup can change its network, and with it the key this token is signed by.');
   const identity = identityFor(ctx, ctx.settings);
   if (!identity.key) throw new CliError(identity.error);
-  const token = require('@fabric/core/functions/fabricHomeEnv').mintHubAdminToken(identity.key);
+  const token = require('@fabric/core/types/environment').mintHubAdminToken(identity.key);
   if (flags.save) {
-    const tokenPath = require('@fabric/core/functions/fabricHomeEnv').writeHubAdminToken(token);
+    const tokenPath = require('@fabric/core/types/environment').writeHubAdminToken(token);
     print(flags, `Admin token saved to ${tokenPath}.`, { tokenPath });
     return;
   }
@@ -554,11 +564,11 @@ async function commandToken (flags) {
 }
 
 function adminTokenFor (ctx) {
-  const fromHome = require('@fabric/core/functions/fabricHomeEnv').readHubAdminToken(process.env);
+  const fromHome = require('@fabric/core/types/environment').readHubAdminToken(process.env);
   if (fromHome && fromHome.token) return fromHome.token;
   const identity = identityFor(ctx, ctx.settings);
   if (!identity.key) return null;
-  return require('@fabric/core/functions/fabricHomeEnv').mintHubAdminToken(identity.key);
+  return require('@fabric/core/types/environment').mintHubAdminToken(identity.key);
 }
 
 function torSummary (tor) {

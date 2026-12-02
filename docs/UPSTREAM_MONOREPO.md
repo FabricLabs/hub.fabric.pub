@@ -1,9 +1,7 @@
 # Upstream alignment (Hub, `@fabric/http`, `@fabric/core`)
-
 Downstream applications inherit Hub as the browser gateway and operator shell. For a coordinated major release, align these layers and **delete duplicated code** downstream by importing from `@fabric/hub` instead.
 
 ## Downstream Hub subclass
-
 Some applications **subclass Hub** (e.g. compose `services/hub.js` and mount extra HTTP/routes). Prefer matching Hub SPA routes rather than forking them:
 
 | Path | Component |
@@ -52,9 +50,9 @@ REST **`/sessions`** is unchanged. See **`package.json` → `exports`**. Layers:
 
 | Surface | Core module | Hub facade / consumer |
 |---------|-------------|------------------------|
-| Logical sidechain document | `@fabric/core/functions/sidechainState` | `functions/sidechainState.js` (re-export) |
+| Logical sidechain document | `@fabric/core/types/chain` `Chain.sidechain` | core `types/chain.js` |
 | Accept `CONTRACT_PUBLISH` → `sidechains/<id>/` + parent `/namespaces/<id>` seal | `@fabric/core/functions/contractStatechains` | `functions/contractStatechains.js` |
-| Beacon k-of-n epoch Schnorr rounds | `@fabric/core/functions/beaconFederationSigning` | `functions/beaconFederationSigning.js` |
+| Beacon k-of-n epoch Schnorr rounds | `@fabric/core/types/beacon` | `functions/beaconFederationSigning.js` |
 | Contract-namespace tip Schnorr (`ContractStateTip`) | `@fabric/core/functions/contractStateSigning` | `functions/contractStateSigning.js` — **update Hub docs/RPC if tip kind changes** |
 | Contract Taproot failover ladder (`after`/`until`/migrate) | `@fabric/core/types/policy` | `functions/federationVault.js` (re-export); Beacon treasury via `toAddress(spendLadder)` |
 | Shared outer / body / activity type catalogs | `@fabric/core/functions/applicationNamespaces` | Hub + application message-type modules |

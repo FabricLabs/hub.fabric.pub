@@ -35,7 +35,9 @@ describe('Hub Document Market accumulate + republish', function () {
     hub._appendFabricMessage = async () => {};
     hub._refreshChainState = () => ({});
     hub._pushNetworkStatus = () => {};
-    hub._sealDocumentForPricedPublish = async (id, parsed) => ({ parsed, key: Buffer.alloc(32) });
+    hub._sealDocumentForPricedPublish = async (id, parsed) => ({ parsed, doc: null });
+    // Priced rows are advertised with their document exchange listing.
+    hub._documentExchangeListing = (id) => ({ id, size: 1, blobTotal: 1, rateSats: 716, sealed: true, exchange: 1 });
     hub.fs = {
       start: async () => {},
       stop: async () => {},

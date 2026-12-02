@@ -36,22 +36,6 @@ describe('documentContentKey + document-market flags', function () {
     );
   });
 
-  it('write/read content key via mock fs', async function () {
-    const store = Object.create(null);
-    const fs = {
-      publish: async (path, doc) => { store[path] = JSON.stringify(doc); },
-      readFile: (path) => store[path] || null
-    };
-    const key = crypto.randomBytes(32);
-    const id = 'abc123';
-    await documentContentKey.writeContentKey(fs, id, key);
-    const path = documentContentKey.contentKeyStorePath(id);
-    assert.ok(store[path]);
-    const read = documentContentKey.readContentKey(fs, id);
-    assert.ok(read);
-    assert.ok(read.equals(key));
-  });
-
   it('document-market UI defaults hide unrelated surfaces', function () {
     const d = defaultHubUiFeatureFlags();
     assert.strictEqual(d.peers, true);

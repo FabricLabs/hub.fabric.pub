@@ -11,7 +11,7 @@ describe('messageTypes', function () {
 
   it('contract log + federation activity names align with core applicationNamespaces when linked', function () {
     try {
-      const appNs = require('@fabric/core/functions/applicationNamespaces');
+      const appNs = require('@fabric/core/types/contract').namespaces;
       assert.strictEqual(mt.CONTRACT_PUBLISH_LOG, appNs.LOG_TYPES.ContractPublish);
       assert.strictEqual(mt.CONTRACT_MESSAGE_LOG, appNs.LOG_TYPES.ContractMessage);
       assert.strictEqual(mt.FEDERATION_SIGN_REQUEST, appNs.ACTIVITY_TYPES.FederationSignRequest);

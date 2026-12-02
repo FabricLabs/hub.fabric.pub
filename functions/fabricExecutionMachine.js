@@ -14,14 +14,14 @@ const { findOuterByName, findOuterByOpcodeDec } = require('./fabricMessageRegist
 
 let runner = null;
 try {
-  runner = require('@fabric/core/functions/executionProgramRunner');
+  runner = require('@fabric/core/types/machine').runner;
 } catch (_) {
   runner = null;
 }
 
 function _runner () {
   if (!runner) {
-    throw new Error('@fabric/core/functions/executionProgramRunner required — npm run link:fabric');
+    throw new Error('@fabric/core/types/machine Machine.runner required — npm run link:fabric');
   }
   return runner;
 }
@@ -60,14 +60,48 @@ function resolveFabricEntry (step) {
   return entry;
 }
 
+function assertPlainPush (value, depth) {
+  if (depth > 16) throw new Error('value exceeds max nesting depth');
+  if (value === null) return;
+  const kind = typeof value;
+  if (kind === 'string' || kind === 'boolean') return;
+  if (kind === 'number') {
+    if (!Number.isFinite(value)) throw new Error('non-finite number not allowed');
+    return;
+  }
+  if (kind !== 'object') throw new Error('unsupported value type in Push');
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) assertPlainPush(value[i], depth + 1);
+    return;
+  }
+  if (Object.getPrototypeOf(value) !== Object.prototype) throw new Error('non-plain object in Push');
+  for (const key of Object.keys(value)) assertPlainPush(value[key], depth + 1);
+}
+
 /**
  * Run a sandboxed Fabric execution program on core Machine/Program.
+ *
+ * The isolate receives a structured clone, which turns a Date into a string
+ * before the worker can reject it. Refuse non-plain Push values here.
  *
  * @param {Object} program - `{ version?: number, steps: Array<{ op: string, ... }> }`
  * @param {Object} [options]
  * @returns {{ ok: boolean, stepsExecuted?: number, stack?: any[], trace?: any[], error?: string, programHash?: string, runCommitmentHex?: string, program?: object }}
  */
 function runExecutionProgram (program, options = {}) {
+  const steps = program && program.steps;
+  if (Array.isArray(steps)) {
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i];
+      if (!step || String(step.op || '').toLowerCase() !== 'push') continue;
+      if (!Object.prototype.hasOwnProperty.call(step, 'value')) continue;
+      try {
+        assertPlainPush(step.value, 0);
+      } catch (err) {
+        return { ok: false, error: err && err.message ? err.message : String(err) };
+      }
+    }
+  }
   return _runner().runExecutionProgram(program, Object.assign({}, options, {
     resolveFabricEntry
   }));

@@ -179,7 +179,6 @@ module.exports = {
   faucetFunded: (sats) => `Added ${sats} sats to your key from this Hub’s faucet.`,
   bridgeErrors: {
     notReady: 'Not connected to the Hub yet. Try again in a moment.',
-    htlcUnavailable: 'Unlocking paid documents is not available in this browser.',
     claimUnavailable: 'Claiming is not available right now.'
   },
   footer: {

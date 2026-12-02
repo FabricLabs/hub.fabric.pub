@@ -19,8 +19,7 @@ const paths = [
   '@fabric/http/functions/httpSharedMode',
   '@fabric/http/functions/fabricHubAllowlist',
   '@fabric/core/types/key',
-  '@fabric/core/types/chain',
-  '@fabric/core/functions/sidechainState'
+  '@fabric/core/types/chain'
 ];
 
 let ok = true;

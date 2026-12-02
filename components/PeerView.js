@@ -2,7 +2,6 @@
 
 // Dependencies
 const React = require('react');
-const QRCode = require('qrcode');
 const {
   Link,
   useNavigate,
@@ -29,7 +28,6 @@ const {
 } = require('semantic-ui-react');
 
 const ChatInput = require('./ChatInput');
-const { loadUpstreamSettings, sendBridgePayment } = require('../functions/bitcoinClient');
 const { peerNeighborhoodToDot } = require('../functions/peerTopologyDot');
 const GraphDocumentPreview = require('./GraphDocumentPreview');
 const { isHubNetworkStatusShape } = require('../functions/hubNetworkStatus');
@@ -124,14 +122,9 @@ function PeerDetail (props) {
   const [peerChats, setPeerChats] = React.useState([]);
   const [outgoingText, setOutgoingText] = React.useState('');
   const [inventoryDocs, setInventoryDocs] = React.useState([]);
-  const [htlcTxids, setHtlcTxids] = React.useState({});
-  const [htlcConfirmFeedback, setHtlcConfirmFeedback] = React.useState(null);
-  // The settlement this panel last asked to confirm; other results are not this panel's.
-  const confirmSettlementRef = React.useRef(null);
-  const [htlcFundingQrBySettlement, setHtlcFundingQrBySettlement] = React.useState({});
-  const [htlcFundingCopied, setHtlcFundingCopied] = React.useState(null);
+  // Last "Buy" from this panel: `{ documentId, status: 'busy'|'success'|'error', message }`.
+  const [buyFeedback, setBuyFeedback] = React.useState(null);
   const [inventoryRelayTarget, setInventoryRelayTarget] = React.useState('');
-  const [bridgePaySettlementId, setBridgePaySettlementId] = React.useState(null);
   const [inventoryDebugOpen, setInventoryDebugOpen] = React.useState(false);
   const [inventoryRequestMeta, setInventoryRequestMeta] = React.useState(null);
   const [peerTopologyTick, setPeerTopologyTick] = React.useState(0);
@@ -161,24 +154,7 @@ function PeerDetail (props) {
   }, []);
   void networkStatusTick;
   React.useEffect(() => {
-    const onConfirm = (ev) => {
-      const r = ev && ev.detail;
-      if (!r || typeof r !== 'object') return;
-      if (!r.settlementId || r.settlementId !== confirmSettlementRef.current) return;
-      setHtlcConfirmFeedback({
-        status: r.status === 'success' || r.status === 'pending' ? r.status : 'error',
-        message: r.status === 'pending' ? pv.htlc.pending(r.confirmations, r.required) : r.message,
-        funded: !!r.funded,
-        documentId: r.documentId,
-        txid: r.txid
-      });
-    };
-    window.addEventListener('inventoryHtlcConfirmResult', onConfirm);
-    return () => window.removeEventListener('inventoryHtlcConfirmResult', onConfirm);
-  }, []);
-  React.useEffect(() => {
-    confirmSettlementRef.current = null;
-    setHtlcConfirmFeedback(null);
+    setBuyFeedback(null);
   }, [id]);
   React.useEffect(() => {
     const onInv = (ev) => {
@@ -261,49 +237,32 @@ function PeerDetail (props) {
     return () => window.removeEventListener('globalStateUpdate', onGs);
   }, []);
 
-  React.useEffect(() => {
-    let cancelled = false;
-    const pairs = [];
-    for (let i = 0; i < inventoryDocs.length; i++) {
-      const doc = inventoryDocs[i];
-      const h = doc && doc.htlc;
-      const sid = h && h.settlementId;
-      const uri = h && h.bitcoinUri && String(h.bitcoinUri).trim();
-      if (sid && uri) pairs.push({ sid, uri });
-    }
-    if (pairs.length === 0) {
-      setHtlcFundingQrBySettlement({});
-      return;
-    }
-    Promise.all(pairs.map(({ sid, uri }) =>
-      QRCode.toDataURL(uri, {
-        width: 140,
-        margin: 2,
-        color: { dark: '#000000', light: '#ffffff' }
-      })
-        .then((dataUrl) => ({ sid, dataUrl }))
-        .catch(() => ({ sid, dataUrl: null }))
-    )).then((rows) => {
-      if (cancelled) return;
-      const next = {};
-      for (let j = 0; j < rows.length; j++) {
-        const r = rows[j];
-        if (r.dataUrl) next[r.sid] = r.dataUrl;
-      }
-      setHtlcFundingQrBySettlement(next);
-    });
-    return () => { cancelled = true; };
-  }, [inventoryDocs]);
-
-  const copyHtlcFunding = React.useCallback((text, flashKey) => {
+  /**
+   * Ask this Hub's market agent to buy a priced listing through a document
+   * exchange (`POST /services/market/agent/wants`, admin). The agent opens the
+   * exchange, funds the HTLC from the Hub wallet within its budget, and stores
+   * the document once it opens.
+   */
+  const buyThroughExchange = React.useCallback(async (doc) => {
+    const token = getAdminPeerToolsTokenFromProps(props);
+    const documentId = doc && doc.id ? String(doc.id) : '';
+    if (!token || !documentId) return;
+    const perBlob = Number(doc.rateSats) * Number(doc.blobTotal);
+    const maxSats = Number.isFinite(perBlob) && perBlob > 0 ? perBlob : Number(doc.purchasePriceSats) || 0;
+    setBuyFeedback({ documentId, status: 'busy' });
     try {
-      if (text && typeof navigator !== 'undefined' && navigator.clipboard) {
-        navigator.clipboard.writeText(text);
-        setHtlcFundingCopied(flashKey);
-        setTimeout(() => setHtlcFundingCopied((k) => (k === flashKey ? null : k)), 1500);
-      }
-    } catch (e) {}
-  }, []);
+      const res = await fetch('/services/market/agent/wants', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ documentId, maxSats, ...(doc.blobTotal ? { blobTotal: Number(doc.blobTotal) } : {}) })
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error((body && (body.error || body.message)) || `HTTP ${res.status}`);
+      setBuyFeedback({ documentId, status: 'success', message: pv.exchange.wanted });
+    } catch (err) {
+      setBuyFeedback({ documentId, status: 'error', message: err && err.message ? err.message : String(err) });
+    }
+  }, [props]);
 
   React.useEffect(() => {
     const deriveChatsAndInventory = (globalState, currentDetail) => {
@@ -490,13 +449,6 @@ function PeerDetail (props) {
       : ((peer && peer.address) || (peer && peer.id) || id);
     if (!invDest || !bridgeRef || !bridgeRef.current || typeof bridgeRef.current.sendPeerInventoryRequest !== 'function') return;
     const opts = optsIn && typeof optsIn === 'object' ? { ...optsIn } : {};
-    try {
-      const bi = bridgeRef.current;
-      if (bi && typeof bi.getHtlcRefundPublicKeyHex === 'function') {
-        const pk = bi.getHtlcRefundPublicKeyHex();
-        if (pk && !opts.buyerRefundPublicKey) opts.buyerRefundPublicKey = pk;
-      }
-    } catch (_) {}
     setInventoryRequestMeta({ at: Date.now(), kind: kind || 'documents', status: 'sent' });
     bridgeRef.current.sendPeerInventoryRequest(invDest, kind || 'documents', opts);
   };
@@ -790,23 +742,6 @@ function PeerDetail (props) {
                       <Icon name="list alternate outline" />
                       {pv.advanced.requestDocuments}
                     </Button>
-                    {typeof bridgeRef.current.getHtlcRefundPublicKeyHex === 'function' && bridgeRef.current.getHtlcRefundPublicKeyHex() ? (
-                      <Button
-                        size="small"
-                        basic
-                        onClick={() => {
-                          const refundPk = bridgeRef.current.getHtlcRefundPublicKeyHex();
-                          const t = (inventoryRelayTarget || '').trim();
-                          const opts = { buyerRefundPublicKey: refundPk };
-                          if (t) opts.inventoryTarget = t;
-                          sendInventoryRequest('documents', opts);
-                        }}
-                        title={pv.advanced.requestWithHtlcTitle}
-                      >
-                        <Icon name="bitcoin" />
-                        {pv.advanced.requestWithHtlc}
-                      </Button>
-                    ) : null}
                   </>
                 ) : null}
                 {adminTokenPresent ? (
@@ -1205,43 +1140,6 @@ function PeerDetail (props) {
                 </pre>
               </Segment>
             )}
-            {htlcConfirmFeedback && (
-              <Message
-                positive={htlcConfirmFeedback.status === 'success'}
-                negative={htlcConfirmFeedback.status === 'error'}
-                onDismiss={() => setHtlcConfirmFeedback(null)}
-                style={{ marginBottom: '1em', textAlign: 'left' }}
-              >
-                <Message.Header>
-                  {htlcConfirmFeedback.status === 'success'
-                    ? pv.htlc.verifiedHeading
-                    : htlcConfirmFeedback.status === 'pending'
-                      ? pv.htlc.pendingHeading
-                      : pv.htlc.heading}
-                </Message.Header>
-                {(htlcConfirmFeedback.message || htlcConfirmFeedback.funded) && (
-                  <p>{htlcConfirmFeedback.message || (htlcConfirmFeedback.funded ? pv.htlc.funded : '')}</p>
-                )}
-                {htlcConfirmFeedback.documentId && (
-                  <p style={{ fontSize: '0.9em' }}>{pv.htlc.document} <code>{htlcConfirmFeedback.documentId}</code></p>
-                )}
-                {htlcConfirmFeedback.txid && (
-                  <p style={{ fontSize: '0.9em' }}>
-                    {pv.htlc.transaction}{' '}
-                    {uf.bitcoinExplorer ? (
-                      <Link to={`/services/bitcoin/transactions/${encodeURIComponent(String(htlcConfirmFeedback.txid).trim())}`}>
-                        <code>{htlcConfirmFeedback.txid}</code>
-                      </Link>
-                    ) : (
-                      <code title={net.explorerOff}>{htlcConfirmFeedback.txid}</code>
-                    )}
-                    {htlcConfirmFeedback.status === 'pending' && (
-                      <span style={{ color: '#666' }}> ({pv.htlc.unconfirmed})</span>
-                    )}
-                  </p>
-                )}
-              </Message>
-            )}
             {inventoryDocs.length > 0 ? (
               <List divided relaxed size="small">
                 {inventoryDocs.map((doc, index) => (
@@ -1259,154 +1157,37 @@ function PeerDetail (props) {
                         {doc && doc.published && <> · {pv.documents.published}</>}
                         {doc && doc.purchasePriceSats != null && <> · <strong>{common.sats(doc.purchasePriceSats)}</strong></>}
                       </List.Description>
-                      {doc && doc.htlc && doc.htlc.settlementId && (
+                      {doc && doc.exchange && Number(doc.purchasePriceSats || doc.rateSats) > 0 && (
                         <div
-                          data-testid="peer-inventory-htlc"
-                          data-settlement-id={doc.htlc.settlementId}
-                          style={{ marginTop: '0.75em', fontSize: '0.85em', textAlign: 'left' }}
+                          data-testid="peer-inventory-exchange"
+                          style={{ marginTop: '0.5em', fontSize: '0.85em', textAlign: 'left' }}
                         >
-                          <Label color="orange" size="small">{pv.htlc.tag}</Label>
-                          <div style={{ marginTop: '0.35em' }}>
-                            <strong>{common.sats(doc.htlc.amountSats || 0)}</strong>
-                            {doc.htlc.amountBtc && (
-                              <> (<code>{doc.htlc.amountBtc}</code> BTC)</>
-                            )}
-                            {' '}→ <code style={{ wordBreak: 'break-all' }}>{doc.htlc.paymentAddress}</code>
-                          </div>
-                          {doc.htlc.bitcoinUri && (
-                            <div style={{ marginTop: '0.5em', display: 'flex', flexWrap: 'wrap', gap: '0.75em', alignItems: 'flex-start' }}>
-                              {htlcFundingQrBySettlement[doc.htlc.settlementId] && (
-                                <img
-                                  src={htlcFundingQrBySettlement[doc.htlc.settlementId]}
-                                  alt={pv.htlc.qrAlt}
-                                  style={{ borderRadius: 4, border: '1px solid #ddd' }}
-                                />
-                              )}
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35em' }}>
-                                <Button
-                                  size="mini"
-                                  basic
-                                  onClick={() => copyHtlcFunding(doc.htlc.bitcoinUri, `${doc.htlc.settlementId}:uri`)}
-                                >
-                                  <Icon name="copy" /> {htlcFundingCopied === `${doc.htlc.settlementId}:uri` ? common.actions.copied : pv.htlc.copyLink}
-                                </Button>
-                                <Button
-                                  size="mini"
-                                  basic
-                                  onClick={() => copyHtlcFunding(doc.htlc.paymentAddress, `${doc.htlc.settlementId}:addr`)}
-                                >
-                                  <Icon name="copy" /> {htlcFundingCopied === `${doc.htlc.settlementId}:addr` ? common.actions.copied : pv.htlc.copyAddress}
-                                </Button>
-                                {adminTokenPresent && doc.htlc.bitcoinUri && (
-                                  <>
-                                    <Button
-                                      as="a"
-                                      size="mini"
-                                      primary
-                                      href={String(doc.htlc.bitcoinUri).trim()}
-                                      title={pv.htlc.payNowTitle}
-                                    >
-                                      <Icon name="bitcoin" /> {pv.htlc.payNow}
-                                    </Button>
-                                    <Button
-                                      size="mini"
-                                      color="orange"
-                                      loading={bridgePaySettlementId === doc.htlc.settlementId}
-                                      disabled={bridgePaySettlementId === doc.htlc.settlementId}
-                                      onClick={async () => {
-                                        const token = getAdminPeerToolsTokenFromProps(props);
-                                        const h = doc.htlc;
-                                        if (!token || !h || !h.paymentAddress) return;
-                                        setBridgePaySettlementId(h.settlementId);
-                                        setHtlcConfirmFeedback(null);
-                                        try {
-                                          const upstream = loadUpstreamSettings();
-                                          const res = await sendBridgePayment(upstream, {
-                                            to: h.paymentAddress,
-                                            amountSats: Math.round(Number(h.amountSats || 0)),
-                                            memo: `HTLC ${h.settlementId}`
-                                          }, token);
-                                          const txid = res && res.payment && res.payment.txid
-                                            ? String(res.payment.txid)
-                                            : '';
-                                          if (txid) {
-                                            setHtlcTxids((prev) => ({ ...prev, [h.settlementId]: txid }));
-                                            setHtlcConfirmFeedback({
-                                              status: 'success',
-                                              message: pv.htlc.hubSent,
-                                              txid
-                                            });
-                                          } else {
-                                            setHtlcConfirmFeedback({
-                                              status: 'error',
-                                              message: (res && res.message) ? res.message : pv.htlc.noTxid
-                                            });
-                                          }
-                                        } catch (err) {
-                                          setHtlcConfirmFeedback({
-                                            status: 'error',
-                                            message: err && err.message ? err.message : String(err)
-                                          });
-                                        } finally {
-                                          setBridgePaySettlementId(null);
-                                        }
-                                      }}
-                                      title={pv.htlc.payFromHubTitle}
-                                    >
-                                      <Icon name="server" /> {pv.htlc.payFromHub}
-                                    </Button>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          )}
-                          <div style={{ marginTop: '0.35em', color: '#666' }}>
-                            {pv.htlc.hashLine(String(doc.htlc.paymentHashHex || '').slice(0, 16), doc.htlc.refundLockHeight)}
-                          </div>
-                          <label
-                            htmlFor={`peer-htlc-txid-${doc.htlc.settlementId}`}
-                            style={{ display: 'block', marginTop: '0.5em', fontWeight: 600 }}
-                          >
-                            {pv.htlc.txidLabel}
-                          </label>
-                          <div style={{ marginTop: '0.25em', display: 'flex', gap: '0.5em', flexWrap: 'wrap', alignItems: 'center' }}>
-                            <Input
-                              id={`peer-htlc-txid-${doc.htlc.settlementId}`}
-                              size="small"
-                              style={{ flex: '1 1 10em', minWidth: '12em' }}
-                              value={htlcTxids[doc.htlc.settlementId] || ''}
-                              onChange={(e, { value }) => setHtlcTxids((prev) => ({ ...prev, [doc.htlc.settlementId]: value }))}
-                            />
+                          <Label color="orange" size="small">{pv.exchange.tag}</Label>
+                          {adminTokenPresent ? (
                             <Button
-                              size="small"
+                              size="mini"
                               primary
-                              disabled={!(bridgeRef && bridgeRef.current && typeof bridgeRef.current.sendConfirmInventoryHtlcPayment === 'function') || !(htlcTxids[doc.htlc.settlementId] || '').trim()}
-                              onClick={() => {
-                                const tx = (htlcTxids[doc.htlc.settlementId] || '').trim();
-                                if (bridgeRef && bridgeRef.current && tx) {
-                                  confirmSettlementRef.current = String(doc.htlc.settlementId || '').trim();
-                                  setHtlcConfirmFeedback(null);
-                                  bridgeRef.current.sendConfirmInventoryHtlcPayment(doc.htlc.settlementId, tx);
-                                }
-                              }}
+                              style={{ marginLeft: '0.5em' }}
+                              loading={!!(buyFeedback && buyFeedback.documentId === doc.id && buyFeedback.status === 'busy')}
+                              disabled={!!(buyFeedback && buyFeedback.documentId === doc.id && buyFeedback.status === 'busy')}
+                              onClick={() => buyThroughExchange(doc)}
+                              title={pv.exchange.buyTitle}
                             >
-                              {pv.htlc.confirm}
+                              <Icon name="bitcoin" /> {pv.exchange.buy}
                             </Button>
-                            {/^[a-fA-F0-9]{64}$/.test(String(htlcTxids[doc.htlc.settlementId] || '').trim()) && (
-                              uf.bitcoinExplorer ? (
-                                <Link
-                                  style={{ fontSize: '0.85em', alignSelf: 'center' }}
-                                  to={`/services/bitcoin/transactions/${encodeURIComponent(String(htlcTxids[doc.htlc.settlementId]).trim())}`}
-                                >
-                                  {pv.htlc.viewTx}
-                                </Link>
-                              ) : (
-                                <code style={{ fontSize: '0.85em' }} title={net.explorerOff}>
-                                  {String(htlcTxids[doc.htlc.settlementId]).trim()}
-                                </code>
-                              )
-                            )}
-                          </div>
+                          ) : (
+                            <span style={{ marginLeft: '0.5em', color: '#666' }}>{pv.exchange.operatorOnly}</span>
+                          )}
+                          {buyFeedback && buyFeedback.documentId === doc.id && buyFeedback.message && (
+                            <Message
+                              size="tiny"
+                              positive={buyFeedback.status === 'success'}
+                              negative={buyFeedback.status === 'error'}
+                              style={{ marginTop: '0.5em' }}
+                            >
+                              {buyFeedback.message}
+                            </Message>
+                          )}
                         </div>
                       )}
                     </List.Content>

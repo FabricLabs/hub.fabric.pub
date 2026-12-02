@@ -329,7 +329,7 @@ Previous signed AMP `Message.id` for `_appendFabricMessage` (D-020).
 <a name="Hub+_sidechainState"></a>
 
 ### hub.\_sidechainState
-Sidechain document + logical clock; see @fabric/core/functions/sidechainState
+Sidechain document + logical clock; see Chain.sidechain (`@fabric/core/types/chain`)
 
 **Kind**: instance property of [<code>Hub</code>](#Hub)  
 <a name="Hub+_sidechainSerialize"></a>

@@ -173,6 +173,7 @@ module.exports = {
     title: 'Set up your Hub',
     finishLater: 'This Hub needs setup before you can use it. To stop for now, close this tab. Nothing is saved until you choose Complete setup, and setup starts again from the beginning the next time you open the Hub.',
     steps: {
+      checks: { title: 'System', description: 'Bitcoin, Lightning, Tor, and Fabric' },
       intro: { title: 'Welcome', description: 'What this Hub does' },
       node: { title: 'Node', description: 'Name and network access' },
       bitcoin: { title: 'Bitcoin', description: 'Network and Bitcoin Core' }

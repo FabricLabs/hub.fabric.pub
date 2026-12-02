@@ -1640,8 +1640,8 @@ class HubInterface extends React.Component {
               onClose={() => this.setState({ federationInviteModalOpen: false, federationInviteDetail: null })}
               getResponderPubkey={() => {
                 const b = this.bridgeRef && this.bridgeRef.current;
-                if (b && typeof b.getHtlcRefundPublicKeyHex === 'function') {
-                  const pk = b.getHtlcRefundPublicKeyHex();
+                if (b && typeof b.getCompressedPublicKeyHex === 'function') {
+                  const pk = b.getCompressedPublicKeyHex();
                   if (pk) return pk;
                 }
                 return (b && typeof b.getNodePubkey === 'function' && b.getNodePubkey()) || '';
@@ -2759,16 +2759,6 @@ class HubInterface extends React.Component {
                           return typeof bridgeInstance.getDecryptedDocumentContent === 'function'
                             ? bridgeInstance.getDecryptedDocumentContent(id)
                             : null;
-                        }}
-                        onUnlockHtlcDocument={async (docId, preimageHex, unlockOptions) => {
-                          if (!this.bridgeRef || !this.bridgeRef.current) {
-                            return { ok: false, error: t.shell.bridgeErrors.notReady };
-                          }
-                          const bridgeInstance = this.bridgeRef.current;
-                          if (typeof bridgeInstance.unlockHtlcEncryptedDocument !== 'function') {
-                            return { ok: false, error: t.shell.bridgeErrors.htlcUnavailable };
-                          }
-                          return bridgeInstance.unlockHtlcEncryptedDocument(docId, preimageHex, unlockOptions);
                         }}
                         onPublishDocument={(id, opts) => {
                           if (!this.bridgeRef || !this.bridgeRef.current) return;

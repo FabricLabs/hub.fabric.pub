@@ -311,8 +311,8 @@ function collectHubHeapTelemetry (hub, opts = {}) {
       noiseHandshakeListeners,
       webrtcPeers,
       workQueue: Array.isArray(hub && hub._workQueue) ? hub._workQueue.length : 0,
-      inventoryHtlc: hub && hub._inventoryHtlcById && typeof hub._inventoryHtlcById.size === 'number'
-        ? hub._inventoryHtlcById.size
+      documentExchangeClaims: hub && hub._exchangeClaims && typeof hub._exchangeClaims.size === 'number'
+        ? hub._exchangeClaims.size
         : 0,
       sidechainClock,
       stateContentBytes: Number.isFinite(stateContentBytes) ? stateContentBytes : null

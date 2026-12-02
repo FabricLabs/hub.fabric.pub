@@ -29,7 +29,7 @@ Env still overrides (`FABRIC_HUB_RPC_URL`, `FABRIC_PLAYNET_PEERS`). Do not commi
 | Browser E2E (optional) | `npm run test:e2e-browser` after Chrome install (`npx puppeteer browsers install chrome`). |
 | Payjoin E2E (optional) | `npm run ci:e2e-payjoin` — isolated `FABRIC_HUB_USER_DATA`, starts Hub, runs `verify-payjoin-e2e.js` (session/proposal, Bitcoin off). L1 fund path: `npm run test:e2e-payjoin-l1`. |
 | Crowdfund L1 test (optional) | `npm run test:crowdfund-regtest` (managed regtest, integration path). |
-| Document exchange L1 test (optional) | `npm run test:e2e-inventory-htlc` (two-hub inventory HTLC), `npm run test:e2e-document-purchase` (same-hub invoice), and `npm run test:e2e-storage-contract`. |
+| Document exchange L1 test (optional) | `npm run test:e2e-core-features-l1` (exchange listing across hubs), `npm run test:e2e-document-purchase` (same-hub invoice), and `npm run test:e2e-storage-contract`. |
 | Core features gossip + L1 (optional) | `npm run test:e2e-core-features-l1` — three-hub mesh: Beacon registry, accepted application contract + internal messages, hallmark OP_RETURN, full document-market HTLC. |
 
 ## Heap / retainer telemetry
@@ -76,7 +76,7 @@ See [README.md](../README.md) and [BITCOIN_NETWORKS.md](../BITCOIN_NETWORKS.md) 
 - **Lightning:** managed `lightningd` is **opt-in** (`lightning.managed: true` or `lightning.enable: true`). First-time setup downloads official Linux x86_64 CLN into `binaries/`, or uses Homebrew on macOS. PATH and `binaries/` both count. Datadir-only settings from `scripts/hub.js` must not spawn CLN. Stub: `FABRIC_LIGHTNING_STUB=1`.
 
 ## Protocol surfaces (for integrators)
-- **WebSocket JSON-RPC** — peer, document, chat, Bitcoin, Payjoin, inventory HTLC (`ConfirmInventoryHtlcPayment`, etc.).
+- **WebSocket JSON-RPC** — peer, document, chat, Bitcoin, Payjoin, document exchanges (`ListDocumentExchanges`, market agent wants).
 - **HTTP** — static UI, Bitcoin REST helpers, settings bootstrap. Serving `assets/` from a bare HTTP/CDN host (no `scripts/hub.js`) is HTML-only: the SPA probes `GET /settings` and hides operator surfaces until that response is Hub JSON. Set **`FABRIC_HUB_SEEDS`** (comma-separated HTTPS origins, also `window.FABRIC_HUB_SEEDS` in `assets/config.local.js`) so the client can OPTIONS those Hubs, use one as WebRTC signaling, and list Documents from peer inventories. HTTPS pages cannot reach `http://` seeds (mixed content). **`/downloads`** is static + SPA: `index.json` and installer files from `assets/downloads/` (generated at build; blobs gitignored).
 - **Document purchase binding** — `CreatePurchaseInvoice` / `ClaimPurchase` and inventory HTLC use **`@fabric/core/functions/publishedDocumentEnvelope`**. Hub [`functions/publishedDocumentEnvelope.js`](../functions/publishedDocumentEnvelope.js) loads **sibling** `../fabric/...` when present, else the installed **`@fabric/core`** package (declared in `package.json`).
 - **Operator visibility** — Admin page (`/settings/admin`) includes worker queue controls and a node wealth panel (wallet balance + labeled Payjoin/HTLC/storage flow counters/totals from `GetNodeWealthSummary`).

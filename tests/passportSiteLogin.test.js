@@ -5,7 +5,7 @@ const { MessageChannel } = require('worker_threads');
 const { describe, it, beforeEach } = require('mocha');
 const { FIXTURE_SEED } = require('@fabric/core/constants');
 const { importSeed, deriveAccount } = require('@fabric/core/types/key').Accounts;
-const { signAssertion, readChallenge } = require('@fabric/core/functions/passport');
+const { signAssertion, readChallenge } = require('@fabric/core/types/passport');
 const { createPassportRelyingParty } = require('@fabric/http/functions/passportRelyingParty');
 const { probePassport, loginWithPassport } = require('../functions/passportSiteLogin');
 const {
