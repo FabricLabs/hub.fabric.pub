@@ -120,7 +120,8 @@ function readKeys (fs, documentId) {
  * @returns {Promise<void>}
  */
 async function writeKeys (fs, documentId, keys) {
-  await fs.publish(keysPath(documentId), JSON.stringify(keys));
+  const result = await fs.publish(keysPath(documentId), JSON.stringify(keys));
+  if (result === false || result?.ok === false) throw new Error('could not store sealed document keys');
 }
 
 /**

@@ -91,6 +91,50 @@ describe('Hub document exchange seller', function () {
     assert.strictEqual(t.revealed.length, 1, 'revealed once');
   });
 
+  it('waits for the claim write and retries if publishing rejects', async function () {
+    const t = sellerHub();
+    const publish = t.hub.fs.publish;
+    let rejectWrite;
+    let started;
+    const writing = new Promise((resolve) => { started = resolve; });
+    t.hub.fs.publish = () => new Promise((resolve, reject) => {
+      rejectWrite = reject;
+      started();
+    });
+    const funding = t.hub._onDocumentExchangeFunded(t.funded());
+    await writing;
+    assert.deepStrictEqual(t.revealed, []);
+    rejectWrite(new Error('disk unavailable'));
+    assert.strictEqual((await funding).status, 'pending');
+    assert.deepStrictEqual(t.revealed, []);
+    t.hub.fs.publish = publish;
+    const reveal = t.hub.agent.revealDocumentExchange;
+    t.hub.agent.revealDocumentExchange = (id) => {
+      const saved = JSON.parse(t.files.get('bitcoin/exchange-claims.json')).claims[id];
+      assert.strictEqual(saved.preimageHex, t.preimage.toString('hex'));
+      assert.strictEqual(saved.revealedAt, undefined);
+      return reveal(id);
+    };
+    await t.hub._tickDocumentExchanges();
+    const saved = JSON.parse(t.files.get('bitcoin/exchange-claims.json'));
+    assert.ok(saved.claims[t.funded().exchangeId].revealedAt);
+  });
+
+  it('looks for confirmed funding by block hash when txindex is unavailable', async function () {
+    const t = sellerHub();
+    const rpc = t.hub.bitcoin._makeRPCRequest;
+    const txid = t.funded().funded.txid;
+    t.hub.bitcoin._makeRPCRequest = async (method, args) => {
+      if (method === 'getblockhash') return `block-${args[0]}`;
+      if (method === 'getblock') return { tx: args[0] === 'block-99' ? [txid] : [] };
+      if (method === 'getrawtransaction' && args[2] !== 'block-99') throw new Error('no txindex');
+      return rpc(method, args);
+    };
+    const record = await t.hub._onDocumentExchangeFunded(t.funded());
+    assert.ok(record.revealedAt);
+    assert.deepStrictEqual(t.claimed, [t.funded().exchangeId]);
+  });
+
   it('waits for a confirmation, then settles on the next block', async function () {
     const t = sellerHub({ confirmations: 0 });
     const pending = await t.hub._onDocumentExchangeFunded(t.funded());
@@ -121,6 +165,22 @@ describe('Hub document exchange seller', function () {
     assert.deepStrictEqual(short.revealed.concat(elsewhere.revealed), []);
   });
 
+  it('abandons missing and underpaid funding when the refund lock approaches', async function () {
+    const missing = sellerHub();
+    const short = sellerHub({ valueSats: PRICE - 1 });
+    missing.hub.bitcoin._makeRPCRequest = async (method) => {
+      if (method === 'getblockcount') return missing.chain.tip;
+      throw new Error('transaction unavailable');
+    };
+    for (const t of [missing, short]) {
+      assert.strictEqual((await t.hub._onDocumentExchangeFunded(t.funded())).status, 'pending');
+      t.chain.tip = t.terms.refundLocktime - Htlc.CLAIM_SAFETY_BLOCKS + 1;
+      await t.hub._tickDocumentExchanges();
+      assert.strictEqual(t.hub._documentExchangeClaims().get(t.funded().exchangeId).claimAbandoned, true);
+      assert.deepStrictEqual(t.revealed, []);
+    }
+  });
+
   it('refuses terms for another seller key, and leaves other rails to the channel book', async function () {
     const t = sellerHub();
     const other = await t.hub._onDocumentExchangeFunded(t.funded({ terms: Object.assign({}, t.terms, { seller: new Key().pubkey }) }));
@@ -128,6 +188,31 @@ describe('Hub document exchange seller', function () {
     const channel = await t.hub._onDocumentExchangeFunded(t.funded({ rail: 'channel' }));
     assert.strictEqual(channel.status, 'ignored');
     assert.deepStrictEqual(t.revealed, []);
+  });
+});
+
+describe('Hub document exchange listings', function () {
+  it('withdraws a stale listing with missing keys and avoids rereading known plaintext files', function () {
+    const { hub } = sellerHub();
+    const listed = { sealed: { record: { blobTotal: 1 } } };
+    hub._state = { content: { collections: { documents: {
+      sealed: { published: true, purchasePriceSats: PRICE + 1 },
+      plaintext: { published: true, purchasePriceSats: PRICE }
+    } } } };
+    hub._documentSalesRefusal = () => null;
+    hub.agent._state = { content: { documentSealedBlobs: listed, documentRates: { sealed: PRICE } } };
+    hub.agent.publishSealedDocument = () => assert.fail('neither document has keys');
+    hub.agent.withdrawSealedDocument = (id) => delete listed[id];
+    const sealed = hubSealedDocument.sealForSale(Buffer.from('sealed'), { documentId: 'sealed' }).stored;
+    let plaintextReads = 0;
+    hub._readDocumentFile = (id) => {
+      if (id === 'sealed') return sealed;
+      plaintextReads++;
+      return { contentBase64: 'YQ==' };
+    };
+    assert.deepStrictEqual(hub._syncDocumentExchangeListings().withdrawn, ['sealed']);
+    hub._syncDocumentExchangeListings();
+    assert.strictEqual(plaintextReads, 1);
   });
 });
 

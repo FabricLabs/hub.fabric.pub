@@ -386,6 +386,12 @@ module.exports = {
       txLoadFailed: 'Could not load the payment transaction.',
       txNotFound: 'This Hub has not seen the payment transaction yet.'
     },
+    legacyPurchase: {
+      title: 'Legacy purchase is locked',
+      body: 'This version of Hub no longer unlocks inventory HTLC purchases. Export the encrypted record and keep it with the payment preimage for recovery with an older Hub version.',
+      perBlob: 'This purchase also needs the original buying Hub’s data directory. Keep a backup of it.',
+      export: 'Export encrypted purchase'
+    },
     contents: {
       title: 'Contents',
       preview: 'Preview',

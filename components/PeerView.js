@@ -123,7 +123,7 @@ function PeerDetail (props) {
   const [outgoingText, setOutgoingText] = React.useState('');
   const [inventoryDocs, setInventoryDocs] = React.useState([]);
   // Last "Buy" from this panel: `{ documentId, status: 'busy'|'success'|'error', message }`.
-  const [buyFeedback, setBuyFeedback] = React.useState(null);
+  const [buyFeedback, setBuyFeedback] = React.useState({});
   const [inventoryRelayTarget, setInventoryRelayTarget] = React.useState('');
   const [inventoryDebugOpen, setInventoryDebugOpen] = React.useState(false);
   const [inventoryRequestMeta, setInventoryRequestMeta] = React.useState(null);
@@ -153,9 +153,6 @@ function PeerDetail (props) {
     return () => window.removeEventListener('networkStatusUpdate', onNs);
   }, []);
   void networkStatusTick;
-  React.useEffect(() => {
-    setBuyFeedback(null);
-  }, [id]);
   React.useEffect(() => {
     const onInv = (ev) => {
       const d = ev && ev.detail;
@@ -249,7 +246,8 @@ function PeerDetail (props) {
     if (!token || !documentId) return;
     const perBlob = Number(doc.rateSats) * Number(doc.blobTotal);
     const maxSats = Number.isFinite(perBlob) && perBlob > 0 ? perBlob : Number(doc.purchasePriceSats) || 0;
-    setBuyFeedback({ documentId, status: 'busy' });
+    const updateFeedback = (feedback) => setBuyFeedback((previous) => ({ ...previous, [documentId]: feedback }));
+    updateFeedback({ status: 'busy' });
     try {
       const res = await fetch('/services/market/agent/wants', {
         method: 'POST',
@@ -258,9 +256,9 @@ function PeerDetail (props) {
       });
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error((body && (body.error || body.message)) || `HTTP ${res.status}`);
-      setBuyFeedback({ documentId, status: 'success', message: pv.exchange.wanted });
+      updateFeedback({ status: 'success', message: pv.exchange.wanted });
     } catch (err) {
-      setBuyFeedback({ documentId, status: 'error', message: err && err.message ? err.message : String(err) });
+      updateFeedback({ status: 'error', message: err && err.message ? err.message : String(err) });
     }
   }, [props]);
 
@@ -1168,8 +1166,8 @@ function PeerDetail (props) {
                               size="mini"
                               primary
                               style={{ marginLeft: '0.5em' }}
-                              loading={!!(buyFeedback && buyFeedback.documentId === doc.id && buyFeedback.status === 'busy')}
-                              disabled={!!(buyFeedback && buyFeedback.documentId === doc.id && buyFeedback.status === 'busy')}
+                              loading={buyFeedback[doc.id]?.status === 'busy'}
+                              disabled={buyFeedback[doc.id]?.status === 'busy'}
                               onClick={() => buyThroughExchange(doc)}
                               title={pv.exchange.buyTitle}
                             >
@@ -1178,14 +1176,14 @@ function PeerDetail (props) {
                           ) : (
                             <span style={{ marginLeft: '0.5em', color: '#666' }}>{pv.exchange.operatorOnly}</span>
                           )}
-                          {buyFeedback && buyFeedback.documentId === doc.id && buyFeedback.message && (
+                          {buyFeedback[doc.id]?.message && (
                             <Message
                               size="tiny"
-                              positive={buyFeedback.status === 'success'}
-                              negative={buyFeedback.status === 'error'}
+                              positive={buyFeedback[doc.id].status === 'success'}
+                              negative={buyFeedback[doc.id].status === 'error'}
                               style={{ marginTop: '0.5em' }}
                             >
-                              {buyFeedback.message}
+                              {buyFeedback[doc.id].message}
                             </Message>
                           )}
                         </div>

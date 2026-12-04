@@ -68,7 +68,7 @@ const {
   BRIDGE_INBOUND_WIRE_MAX_BYTES,
   FabricTransportSession
 } = require('../functions/fabricTransportSession');
-const { chatTextOf, normalizeP2pChatMessage } = require('../functions/fabricChatNormalize');
+const { chatTextOf, normalizeP2pChatMessage, isRetiredKeyReveal } = require('../functions/fabricChatNormalize');
 
 /** Ping/pong keep genesis parent on browser-originated durable frames. */
 const BRIDGE_PARENT_CHAIN_SKIP = new Set([
@@ -1059,8 +1059,7 @@ class Bridge extends React.Component {
    * @returns {boolean} true when the text is such a reveal (dropped)
    */
   _isRetiredKeyReveal (content) {
-    const trimmed = typeof content === 'string' ? content.trim() : '';
-    return trimmed.startsWith('{') && /"type"\s*:\s*"HTLC_KEY_REVEAL"/.test(trimmed);
+    return isRetiredKeyReveal(content);
   }
 
   /**
@@ -4235,11 +4234,10 @@ class Bridge extends React.Component {
             if (parsed && Message.typeEquals(parsed.type, P2P_FILE_SEND) && parsed.object) {
               const doc = parsed.object;
               if (doc.id && doc.contentBase64) {
+                // Retired sealed deliveries cannot be opened by the chunk assembler.
+                if (doc.htlcFileV1 || doc.sealedPart) break;
                 if (doc.part && doc.part.transferId != null && doc.part.total != null) {
                   this._handleP2pFileChunk(doc, doc.part);
-                } else if (doc.htlcFileV1 || doc.sealedPart) {
-                  // The retired sealed delivery: ciphertext nothing here can open.
-                  break;
                 } else {
                   const targetId = this._resolveDocumentTargetId(doc.id, doc);
                   this._storeDocument(targetId, { ...doc, receivedFromPeer: true });

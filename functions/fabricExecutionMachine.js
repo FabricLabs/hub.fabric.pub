@@ -60,8 +60,8 @@ function resolveFabricEntry (step) {
   return entry;
 }
 
-function assertPlainPush (value, depth) {
-  if (depth > 16) throw new Error('value exceeds max nesting depth');
+function assertPlainPush (value, depth, maxDepth) {
+  if (depth > maxDepth) throw new Error('value exceeds max nesting depth');
   if (value === null) return;
   const kind = typeof value;
   if (kind === 'string' || kind === 'boolean') return;
@@ -71,11 +71,11 @@ function assertPlainPush (value, depth) {
   }
   if (kind !== 'object') throw new Error('unsupported value type in Push');
   if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) assertPlainPush(value[i], depth + 1);
+    for (let i = 0; i < value.length; i++) assertPlainPush(value[i], depth + 1, maxDepth);
     return;
   }
   if (Object.getPrototypeOf(value) !== Object.prototype) throw new Error('non-plain object in Push');
-  for (const key of Object.keys(value)) assertPlainPush(value[key], depth + 1);
+  for (const key of Object.keys(value)) assertPlainPush(value[key], depth + 1, maxDepth);
 }
 
 /**
@@ -89,20 +89,24 @@ function assertPlainPush (value, depth) {
  * @returns {{ ok: boolean, stepsExecuted?: number, stack?: any[], trace?: any[], error?: string, programHash?: string, runCommitmentHex?: string, program?: object }}
  */
 function runExecutionProgram (program, options = {}) {
+  const core = _runner();
   const steps = program && program.steps;
-  if (Array.isArray(steps)) {
-    for (let i = 0; i < steps.length; i++) {
-      const step = steps[i];
-      if (!step || String(step.op || '').toLowerCase() !== 'push') continue;
-      if (!Object.prototype.hasOwnProperty.call(step, 'value')) continue;
-      try {
-        assertPlainPush(step.value, 0);
-      } catch (err) {
-        return { ok: false, error: err && err.message ? err.message : String(err) };
+  try {
+    if (Array.isArray(steps)) {
+      const requested = Number(options.maxDepth);
+      const maxDepth = Number.isFinite(requested) && requested > 0
+        ? Math.min(64, Math.max(1, Math.floor(requested)))
+        : core.DEFAULT_MAX_DEPTH;
+      for (const step of steps) {
+        if (!step || core.normalizeOpName(step.op) !== 'Push') continue;
+        if (!Object.prototype.hasOwnProperty.call(step, 'value')) continue;
+        assertPlainPush(step.value, 0, maxDepth);
       }
     }
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
   }
-  return _runner().runExecutionProgram(program, Object.assign({}, options, {
+  return core.runExecutionProgram(program, Object.assign({}, options, {
     resolveFabricEntry
   }));
 }
