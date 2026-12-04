@@ -35,9 +35,9 @@ module.exports = {
     mempoolTitle: 'Invoice payment pending'
   },
   transport: {
-    hubHeader: 'Hub',
+    hubHeader: 'Fabric node',
     meshHeader: 'Mesh peer',
-    hubDisconnected: (reason, score) => `Disconnected from the Hub${reason ? ` (${reason})` : ''} after too many bad messages (score ${score}).`,
+    hubDisconnected: (reason, score) => `Disconnected from the Fabric node${reason ? ` (${reason})` : ''} after too many bad messages (score ${score}).`,
     meshDisconnected: (reason, score, misbehavior) => `Disconnected a browser peer${reason ? ` (${reason})` : ''} after too many bad messages (score ${score}, misbehavior ${misbehavior}).`
   },
   documents: {
@@ -58,8 +58,8 @@ module.exports = {
     claimNeedsTx: 'Enter the document and the payment transaction ID.'
   },
   rpc: {
-    error: 'The Hub returned an error.',
+    error: 'The Fabric node returned an error.',
     failed: 'The request failed.',
-    unexpected: 'Unexpected response from the Hub.'
+    unexpected: 'Unexpected response from the Fabric node.'
   }
 };

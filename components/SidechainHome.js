@@ -816,10 +816,6 @@ class SidechainHome extends React.Component {
             aria-label={sh.shortcutsLabel}
             style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35em', alignItems: 'center', marginBottom: '0.65em' }}
           >
-            <Button as={Link} to="/" basic size="small" icon labelPosition="left">
-              <Icon name="arrow left" aria-hidden="true" />
-              {t.federation.shared.backTo(t.federation.shared.home)}
-            </Button>
             <Button as={Link} to="/contracts" basic size="small" title={sh.shortcuts.contractsTitle}>
               {sh.shortcuts.contracts}
             </Button>

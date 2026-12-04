@@ -39,10 +39,6 @@ function NotificationsHome (props) {
     <fabric-hub-notifications class="fade-in">
       <Segment>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35em', alignItems: 'center' }}>
-          <Button basic as={Link} to="/" size="small" icon labelPosition="left">
-            <Icon name="arrow left" aria-hidden="true" />
-            {t.home.backHome}
-          </Button>
           {uf.activities ? (
             <Button as={Link} to="/activities" basic size="small" icon labelPosition="left" title={c.activityLogTitle}>
               <Icon name="comments" aria-hidden="true" />

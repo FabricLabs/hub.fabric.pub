@@ -10,7 +10,7 @@ const {
 
 describe('desktop shell status', function () {
   it('shows only the Hub state until it is running', function () {
-    assert.deepStrictEqual(trayStatusLines({ hubStatus: 'starting', peering: { p2p: { connections: 3 } } }), ['Hub: Starting…']);
+    assert.deepStrictEqual(trayStatusLines({ hubStatus: 'starting', peering: { p2p: { connections: 3 } } }), ['Fabric node: Starting…']);
   });
 
   it('summarises peers, Bitcoin, and Lightning', function () {
@@ -21,7 +21,7 @@ describe('desktop shell status', function () {
       lightning: { available: true, status: 'RUNNING' }
     });
     assert.deepStrictEqual(lines, [
-      'Hub: Running',
+      'Fabric node: Running',
       'Fabric: 1 peer',
       'Bitcoin (regtest): block 812',
       'Lightning: running'

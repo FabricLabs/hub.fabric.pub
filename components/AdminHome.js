@@ -406,10 +406,6 @@ function AdminHome (props) {
   return (
     <Segment style={{ maxWidth: 960, margin: '1em auto' }}>
       <div style={{ marginBottom: '1em', display: 'flex', flexWrap: 'wrap', gap: '0.5em' }}>
-        <Button as={Link} to="/" basic size="small">
-          <Icon name="arrow left" aria-hidden="true" />
-          {c.home}
-        </Button>
         <Button as={Link} to="/settings" basic size="small">
           <Icon name="setting" aria-hidden="true" />
           {c.settings}

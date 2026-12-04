@@ -73,10 +73,14 @@ function createHubContractsClient (opts = {}) {
     })}`),
     /** `GET /messages/:id` → message record */
     getMessage: async (messageId) => (await get(`/messages/${id(messageId)}`)).message,
-    /** `GET /contracts/:id` → `{ contract, application }` */
+    /** `GET /contracts/:id` → `{ contract, application, document }` */
     getContract: async (contractId) => {
       const body = await get(`/contracts/${id(contractId)}`);
-      return { contract: body.contract || null, application: body.application || null };
+      return {
+        contract: body.contract || null,
+        application: body.application || null,
+        document: body.document || null
+      };
     }
   };
 }
