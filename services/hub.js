@@ -1647,9 +1647,10 @@ class Hub extends Service {
       const bitcoinBlockHash = (c && c.bitcoinBlockHash) || meta.bitcoinBlockHash;
       const bitcoinTxid = (c && c.bitcoinTxid) || meta.bitcoinTxid;
       const contract = this.documentContracts ? this.documentContracts.contractFor(id) : null;
-      // A priced document is bought through a document exchange: its row carries
-      // the exchange listing (blob count, per-blob rate, `sealed`, `exchange`).
-      const listing = purchasePriceSats ? this._documentExchangeListing(id) : null;
+      // A document is fetched through a document exchange: its row carries the
+      // exchange listing (blob count, per-blob rate, `sealed`, `exchange`).
+      // A free document lists at rate 0 when it is listed; a priced one must be.
+      const listing = this._documentExchangeListing(id);
       if (purchasePriceSats && !listing) return null;
       return {
         ...(listing || {}),
@@ -6975,9 +6976,44 @@ class Hub extends Service {
     const coll = (this._state.content && this._state.content.collections && this._state.content.collections.documents) || {};
     const sales = this._documentSalesRefusal() == null;
     const wanted = new Set();
+    // Free published documents are listed too, at rate 0, so buyers fetch
+    // free and priced documents through the same exchange (core
+    // `Peer#_listFreeDocumentForExchange`). Bounded: each listing keeps a
+    // sealed copy in memory.
+    const freeSettings = (this.settings.documents && this.settings.documents.freeExchange) || {};
+    const freeEnabled = freeSettings.enable !== false;
+    const freeMaxBytes = Number(freeSettings.maxBytes) > 0 ? Number(freeSettings.maxBytes) : 8 * 1024 * 1024;
+    const freeMaxListings = Number(freeSettings.maxListings) > 0 ? Number(freeSettings.maxListings) : 256;
+    let freeListed = 0;
     for (const [id, meta] of Object.entries(coll)) {
-      const price = meta && meta.published ? Number(meta.purchasePriceSats) || 0 : 0;
-      if (!sales || price <= 0) continue;
+      if (!meta || !meta.published) continue;
+      const price = Number(meta.purchasePriceSats) || 0;
+      if (price <= 0) {
+        if (!freeEnabled || freeListed >= freeMaxListings) continue;
+        if (listed[id] && Number(rates[id] || 0) === 0) {
+          wanted.add(id);
+          freeListed++;
+          continue;
+        }
+        const parsed = this._readDocumentFile(id);
+        if (!parsed || !parsed.contentBase64 || documentContentKey.isSealedDocument(parsed)) continue;
+        const body = Buffer.from(String(parsed.contentBase64), 'base64');
+        if (!body.length || body.length > freeMaxBytes) continue;
+        try {
+          const r = agent.publishSealedDocument(Document.seal(body), { rateSats: 0, documentId: id });
+          if (r && r.ok) {
+            wanted.add(id);
+            freeListed++;
+            out.listed.push(id);
+          } else {
+            console.warn('[HUB:EXCHANGE] could not list free', id, r && r.error);
+          }
+        } catch (err) {
+          console.warn('[HUB:EXCHANGE] could not list free', id, err && err.message ? err.message : err);
+        }
+        continue;
+      }
+      if (!sales) continue;
       const held = listed[id] && listed[id].record;
       if (held && Number(rates[id]) === hubSealedDocument.rateSatsPerBlob(price, held.blobTotal)) {
         wanted.add(id);
@@ -6986,10 +7022,15 @@ class Hub extends Service {
       const parsed = this._readDocumentFile(id);
       if (!parsed || !documentContentKey.isSealedDocument(parsed) || !parsed.encryption.perBlob) continue;
       const rateSats = hubSealedDocument.rateSatsPerBlob(price, parsed.encryption.blobTotal);
-      wanted.add(id);
-      if (listed[id] && Number(rates[id]) === rateSats) continue;
+      if (listed[id] && Number(rates[id]) === rateSats) {
+        wanted.add(id);
+        continue;
+      }
+      // Without its keys file the document cannot be relisted; a listing at
+      // the old rate is withdrawn below rather than kept.
       const keys = hubSealedDocument.readKeys(this.fs, id);
       if (!keys) continue;
+      wanted.add(id);
       try {
         const doc = hubSealedDocument.documentFromStore(parsed, keys);
         const r = agent.publishSealedDocument(doc, { rateSats, documentId: id });
@@ -7129,12 +7170,16 @@ class Hub extends Service {
       const done = c.claimConfirmed || c.claimAbandoned;
       if (done && now - (c.updatedAt || c.createdAt || 0) > DOCUMENT_EXCHANGE_CLAIM_KEEP_MS) claims.delete(k);
     }
-    try {
-      if (this.fs && typeof this.fs.publish === 'function') {
-        this.fs.publish(DOCUMENT_EXCHANGE_CLAIMS_PATH, { claims: Object.fromEntries(claims), updatedAt: now });
-      }
-    } catch (err) {
+    const warn = (err) => {
       console.warn('[HUB:EXCHANGE] could not save claims:', err && err.message ? err.message : err);
+      return false;
+    };
+    try {
+      if (!this.fs || typeof this.fs.publish !== 'function') return Promise.resolve(false);
+      return Promise.resolve(this.fs.publish(DOCUMENT_EXCHANGE_CLAIMS_PATH, { claims: Object.fromEntries(claims), updatedAt: now }))
+        .then(() => true, warn);
+    } catch (err) {
+      return Promise.resolve(warn(err));
     }
   }
 
@@ -7211,16 +7256,21 @@ class Hub extends Service {
     let tx;
     let tip;
     try {
-      tx = await bitcoin._makeRPCRequest('getrawtransaction', [record.txid, true]);
       tip = Number(await bitcoin._makeRPCRequest('getblockcount', []));
     } catch (err) {
-      return { ok: false, error: `funding transaction not found: ${err && err.message ? err.message : err}` };
+      return { ok: false, error: `chain tip unavailable: ${err && err.message ? err.message : err}` };
+    }
+    if (!Number.isFinite(tip)) tip = undefined;
+    try {
+      tx = await bitcoin._makeRPCRequest('getrawtransaction', [record.txid, true]);
+    } catch (err) {
+      return { ok: false, error: `funding transaction not found: ${err && err.message ? err.message : err}`, tip };
     }
     const out = tx && Array.isArray(tx.vout) ? tx.vout.find((o) => Number(o.n) === record.vout) : null;
     const address = out && out.scriptPubKey && (out.scriptPubKey.address || (Array.isArray(out.scriptPubKey.addresses) ? out.scriptPubKey.addresses[0] : null));
     const sats = out ? Math.round(Number(out.value) * 1e8) : 0;
-    if (!out || address !== record.paymentAddress) return { ok: false, error: 'funding output does not pay the exchange HTLC' };
-    if (sats < record.amountSats) return { ok: false, error: `funding output pays ${sats} sats, the price is ${record.amountSats}` };
+    if (!out || address !== record.paymentAddress) return { ok: false, error: 'funding output does not pay the exchange HTLC', tip };
+    if (sats < record.amountSats) return { ok: false, error: `funding output pays ${sats} sats, the price is ${record.amountSats}`, tip };
     const confirmations = Number(tx.confirmations) || 0;
     const refusal = Htlc.claimRefusal({ tipHeight: tip, refundLocktime: record.refundLockHeight, confirmations });
     if (refusal) return { ok: false, error: refusal, confirmations, tip };
@@ -7246,6 +7296,13 @@ class Hub extends Service {
       record.preimageHex = secret;
     }
     if (!record.revealedAt) {
+      // Keep the secret on disk before the buyer can learn it, so a restart
+      // after the reveal can still claim the coin.
+      record.updatedAt = Date.now();
+      if (!(await this._persistDocumentExchangeClaims())) {
+        record.pending = 'could not save the exchange secret before revealing it';
+        return { status: 'error', message: record.pending, exchangeId: record.exchangeId };
+      }
       const r = this.agent.revealDocumentExchange(record.exchangeId);
       if (!r.ok) console.warn('[HUB:EXCHANGE] reveal:', record.exchangeId, r.error);
       record.revealedAt = Date.now();
@@ -7280,7 +7337,7 @@ class Hub extends Service {
           if (!record.revealedAt) {
             const check = await this._checkDocumentExchangeFunding(record);
             if (check.ok) await this._revealAndClaimDocumentExchange(record);
-            else if (check.tip && record.refundLockHeight - check.tip < Htlc.CLAIM_SAFETY_BLOCKS) {
+            else if (check.tip != null && record.refundLockHeight - check.tip < Htlc.CLAIM_SAFETY_BLOCKS) {
               record.claimAbandoned = true;
               record.claimError = check.error;
               record.updatedAt = Date.now();

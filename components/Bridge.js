@@ -1060,7 +1060,13 @@ class Bridge extends React.Component {
    */
   _isRetiredKeyReveal (content) {
     const trimmed = typeof content === 'string' ? content.trim() : '';
-    return trimmed.startsWith('{') && /"type"\s*:\s*"HTLC_KEY_REVEAL"/.test(trimmed);
+    if (!trimmed.startsWith('{')) return false;
+    try {
+      const parsed = JSON.parse(trimmed);
+      return !!parsed && !Array.isArray(parsed) && parsed.type === 'HTLC_KEY_REVEAL';
+    } catch (e) {
+      return false;
+    }
   }
 
   /**
@@ -4235,11 +4241,11 @@ class Bridge extends React.Component {
             if (parsed && Message.typeEquals(parsed.type, P2P_FILE_SEND) && parsed.object) {
               const doc = parsed.object;
               if (doc.id && doc.contentBase64) {
-                if (doc.part && doc.part.transferId != null && doc.part.total != null) {
-                  this._handleP2pFileChunk(doc, doc.part);
-                } else if (doc.htlcFileV1 || doc.sealedPart) {
+                if (doc.htlcFileV1 || doc.sealedPart) {
                   // The retired sealed delivery: ciphertext nothing here can open.
                   break;
+                } else if (doc.part && doc.part.transferId != null && doc.part.total != null) {
+                  this._handleP2pFileChunk(doc, doc.part);
                 } else {
                   const targetId = this._resolveDocumentTargetId(doc.id, doc);
                   this._storeDocument(targetId, { ...doc, receivedFromPeer: true });

@@ -28,6 +28,7 @@
     "./functions/fabricPubkey": "./functions/fabricPubkey.js",
     "./functions/fabricChatNormalize": "./functions/fabricChatNormalize.js",
     "./functions/bulkSecurityAdvisory": "./functions/bulkSecurityAdvisory.js",
+    "./functions/consoleDangerWarning": "./functions/consoleDangerWarning.js",
     "./functions/operatorAdminToken": "./functions/operatorAdminToken.js",
     "./functions/hubLifecycle": "./functions/hubLifecycle.js",
     "./functions/peerIdentity": "./functions/peerIdentity.js",

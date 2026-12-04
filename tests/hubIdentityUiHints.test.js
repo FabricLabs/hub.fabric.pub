@@ -30,6 +30,7 @@ describe('hubIdentityUiHints', function () {
   });
 
   it('featuresPageIdentityButtonLabelFromStorage reads only the vault or Passport record', function () {
+    this.timeout(20000); // createVault runs the lock-password KDF
     const { createVault } = require('../functions/hubAccountVault');
     const Key = require('@fabric/core/types/key');
     const master = new Key({ seed: 'ab'.repeat(32) }).master.toBase58();

@@ -320,7 +320,12 @@ module.exports = {
       buy: 'Buy',
       buyTitle: 'Ask this Hub’s market agent to buy it: it opens an exchange with the seller, pays the HTLC from the Hub wallet within its budget, and stores the document once it opens.',
       operatorOnly: 'The Hub operator can buy it.',
-      wanted: 'Added to the market agent’s wants. It buys within its budget and stores the document when it opens; follow it under Market.'
+      wanted: 'Added to the market agent’s wants. It buys within its budget and stores the document when it opens; follow it under Market.',
+      freeTag: 'Free by document exchange',
+      get: 'Get',
+      getTitle: 'Fetch it free from this peer through a document exchange: every chunk is checked against the signed terms, nothing is paid, and the document is stored once it opens.',
+      getOperatorOnly: 'The Hub operator can fetch it.',
+      gotWanted: 'Fetching from this peer for free. The document is stored when it opens; follow it under Market.'
     },
     nicknameModal: {
       title: 'Set nickname',

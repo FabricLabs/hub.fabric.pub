@@ -181,12 +181,14 @@ async function waitForMainUIPostSetup (page, timeoutMs = 45000) {
     await sandbox.browser.goto(baseUrl, DEFAULT_GOTO);
 
     await sandbox.browser.waitForSelector('[data-testid="hub-onboarding-modal"]', { timeout: 30000 }).catch(() => {});
-    await sandbox.browser.waitForSelector('[data-testid="hub-onboarding-next"]', { timeout: 15000 });
-    await sandbox.browser.click('[data-testid="hub-onboarding-next"]');
-    await sandbox.browser.waitForSelector('[data-testid="hub-onboarding-next"]', { timeout: 10000 });
-    await sandbox.browser.click('[data-testid="hub-onboarding-next"]');
-    await sandbox.browser.waitForSelector('[data-testid="hub-onboarding-next"]', { timeout: 10000 });
-    await sandbox.browser.click('[data-testid="hub-onboarding-next"]');
+    // The checks step renders Next disabled while its checks run.
+    const ENABLED_NEXT = '[data-testid="hub-onboarding-next"]:not([disabled]):not(.disabled)';
+    await sandbox.browser.waitForSelector(ENABLED_NEXT, { timeout: 15000 });
+    await sandbox.browser.click(ENABLED_NEXT);
+    await sandbox.browser.waitForSelector(ENABLED_NEXT, { timeout: 30000 });
+    await sandbox.browser.click(ENABLED_NEXT);
+    await sandbox.browser.waitForSelector(ENABLED_NEXT, { timeout: 30000 });
+    await sandbox.browser.click(ENABLED_NEXT);
     await sandbox.browser.waitForSelector('[data-testid="hub-onboarding-complete-setup"]', { timeout: 10000 });
     await toggleOffCheckboxByTestId(sandbox.browser, 'hub-onboarding-bitcoin-managed');
     await toggleOffCheckboxByTestId(sandbox.browser, 'hub-onboarding-lightning-managed');

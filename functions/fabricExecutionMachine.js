@@ -60,8 +60,20 @@ function resolveFabricEntry (step) {
   return entry;
 }
 
-function assertPlainPush (value, depth) {
-  if (depth > 16) throw new Error('value exceeds max nesting depth');
+/**
+ * The nesting limit core applies: `options.maxDepth` clamped to 1..64,
+ * default 16 (same as `@fabric/core/types/machine` `clampLimit`).
+ * @param {*} value
+ * @returns {number}
+ */
+function effectiveMaxDepth (value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 16;
+  return Math.min(64, Math.max(1, Math.floor(n)));
+}
+
+function assertPlainPush (value, depth, maxDepth = 16) {
+  if (depth > maxDepth) throw new Error('value exceeds max nesting depth');
   if (value === null) return;
   const kind = typeof value;
   if (kind === 'string' || kind === 'boolean') return;
@@ -71,11 +83,11 @@ function assertPlainPush (value, depth) {
   }
   if (kind !== 'object') throw new Error('unsupported value type in Push');
   if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) assertPlainPush(value[i], depth + 1);
+    for (let i = 0; i < value.length; i++) assertPlainPush(value[i], depth + 1, maxDepth);
     return;
   }
   if (Object.getPrototypeOf(value) !== Object.prototype) throw new Error('non-plain object in Push');
-  for (const key of Object.keys(value)) assertPlainPush(value[key], depth + 1);
+  for (const key of Object.keys(value)) assertPlainPush(value[key], depth + 1, maxDepth);
 }
 
 /**
@@ -90,13 +102,14 @@ function assertPlainPush (value, depth) {
  */
 function runExecutionProgram (program, options = {}) {
   const steps = program && program.steps;
+  const maxDepth = effectiveMaxDepth(options && options.maxDepth);
   if (Array.isArray(steps)) {
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i];
-      if (!step || String(step.op || '').toLowerCase() !== 'push') continue;
-      if (!Object.prototype.hasOwnProperty.call(step, 'value')) continue;
       try {
-        assertPlainPush(step.value, 0);
+        if (!step || String(step.op || '').toLowerCase() !== 'push') continue;
+        if (!Object.prototype.hasOwnProperty.call(step, 'value')) continue;
+        assertPlainPush(step.value, 0, maxDepth);
       } catch (err) {
         return { ok: false, error: err && err.message ? err.message : String(err) };
       }

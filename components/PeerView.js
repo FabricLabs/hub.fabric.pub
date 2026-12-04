@@ -123,7 +123,8 @@ function PeerDetail (props) {
   const [outgoingText, setOutgoingText] = React.useState('');
   const [inventoryDocs, setInventoryDocs] = React.useState([]);
   // Last "Buy" from this panel: `{ documentId, status: 'busy'|'success'|'error', message }`.
-  const [buyFeedback, setBuyFeedback] = React.useState(null);
+  // Buy feedback per document, so concurrent purchases keep their own state.
+  const [buyFeedback, setBuyFeedback] = React.useState({});
   const [inventoryRelayTarget, setInventoryRelayTarget] = React.useState('');
   const [inventoryDebugOpen, setInventoryDebugOpen] = React.useState(false);
   const [inventoryRequestMeta, setInventoryRequestMeta] = React.useState(null);
@@ -154,7 +155,7 @@ function PeerDetail (props) {
   }, []);
   void networkStatusTick;
   React.useEffect(() => {
-    setBuyFeedback(null);
+    setBuyFeedback({});
   }, [id]);
   React.useEffect(() => {
     const onInv = (ev) => {
@@ -248,21 +249,24 @@ function PeerDetail (props) {
     const documentId = doc && doc.id ? String(doc.id) : '';
     if (!token || !documentId) return;
     const perBlob = Number(doc.rateSats) * Number(doc.blobTotal);
-    const maxSats = Number.isFinite(perBlob) && perBlob > 0 ? perBlob : Number(doc.purchasePriceSats) || 0;
-    setBuyFeedback({ documentId, status: 'busy' });
+    const free = !(Number(doc.purchasePriceSats || doc.rateSats) > 0);
+    // A free listing is fetched from this peer only, with a cap of 0 (free
+    // listings only; the agent's budget is never drawn on).
+    const maxSats = free ? 0 : (Number.isFinite(perBlob) && perBlob > 0 ? perBlob : Number(doc.purchasePriceSats) || 0);
+    setBuyFeedback((prev) => ({ ...prev, [documentId]: { documentId, status: 'busy' } }));
     try {
       const res = await fetch('/services/market/agent/wants', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ documentId, maxSats, ...(doc.blobTotal ? { blobTotal: Number(doc.blobTotal) } : {}) })
+        body: JSON.stringify({ documentId, maxSats, ...(free && id ? { seller: id } : {}), ...(doc.blobTotal ? { blobTotal: Number(doc.blobTotal) } : {}) })
       });
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error((body && (body.error || body.message)) || `HTTP ${res.status}`);
-      setBuyFeedback({ documentId, status: 'success', message: pv.exchange.wanted });
+      setBuyFeedback((prev) => ({ ...prev, [documentId]: { documentId, status: 'success', message: free ? pv.exchange.gotWanted : pv.exchange.wanted } }));
     } catch (err) {
-      setBuyFeedback({ documentId, status: 'error', message: err && err.message ? err.message : String(err) });
+      setBuyFeedback((prev) => ({ ...prev, [documentId]: { documentId, status: 'error', message: err && err.message ? err.message : String(err) } }));
     }
-  }, [props]);
+  }, [props, id]);
 
   React.useEffect(() => {
     const deriveChatsAndInventory = (globalState, currentDetail) => {
@@ -1157,39 +1161,44 @@ function PeerDetail (props) {
                         {doc && doc.published && <> · {pv.documents.published}</>}
                         {doc && doc.purchasePriceSats != null && <> · <strong>{common.sats(doc.purchasePriceSats)}</strong></>}
                       </List.Description>
-                      {doc && doc.exchange && Number(doc.purchasePriceSats || doc.rateSats) > 0 && (
+                      {doc && doc.exchange && (() => {
+                        const priced = Number(doc.purchasePriceSats || doc.rateSats) > 0;
+                        return (
                         <div
                           data-testid="peer-inventory-exchange"
+                          data-exchange-price={priced ? 'priced' : 'free'}
                           style={{ marginTop: '0.5em', fontSize: '0.85em', textAlign: 'left' }}
                         >
-                          <Label color="orange" size="small">{pv.exchange.tag}</Label>
+                          <Label color={priced ? 'orange' : 'green'} size="small">{priced ? pv.exchange.tag : pv.exchange.freeTag}</Label>
                           {adminTokenPresent ? (
                             <Button
                               size="mini"
                               primary
                               style={{ marginLeft: '0.5em' }}
-                              loading={!!(buyFeedback && buyFeedback.documentId === doc.id && buyFeedback.status === 'busy')}
-                              disabled={!!(buyFeedback && buyFeedback.documentId === doc.id && buyFeedback.status === 'busy')}
+                              loading={!!(buyFeedback[doc.id] && buyFeedback[doc.id].status === 'busy')}
+                              disabled={!!(buyFeedback[doc.id] && buyFeedback[doc.id].status === 'busy')}
                               onClick={() => buyThroughExchange(doc)}
-                              title={pv.exchange.buyTitle}
+                              title={priced ? pv.exchange.buyTitle : pv.exchange.getTitle}
+                              data-testid={priced ? 'peer-inventory-buy' : 'peer-inventory-get'}
                             >
-                              <Icon name="bitcoin" /> {pv.exchange.buy}
+                              <Icon name={priced ? 'bitcoin' : 'download'} /> {priced ? pv.exchange.buy : pv.exchange.get}
                             </Button>
                           ) : (
-                            <span style={{ marginLeft: '0.5em', color: '#666' }}>{pv.exchange.operatorOnly}</span>
+                            <span style={{ marginLeft: '0.5em', color: '#666' }}>{priced ? pv.exchange.operatorOnly : pv.exchange.getOperatorOnly}</span>
                           )}
-                          {buyFeedback && buyFeedback.documentId === doc.id && buyFeedback.message && (
+                          {buyFeedback[doc.id] && buyFeedback[doc.id].message && (
                             <Message
                               size="tiny"
-                              positive={buyFeedback.status === 'success'}
-                              negative={buyFeedback.status === 'error'}
+                              positive={buyFeedback[doc.id].status === 'success'}
+                              negative={buyFeedback[doc.id].status === 'error'}
                               style={{ marginTop: '0.5em' }}
                             >
-                              {buyFeedback.message}
+                              {buyFeedback[doc.id].message}
                             </Message>
                           )}
                         </div>
-                      )}
+                        );
+                      })()}
                     </List.Content>
                   </List.Item>
                 ))}
