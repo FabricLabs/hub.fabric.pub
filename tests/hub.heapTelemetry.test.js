@@ -62,7 +62,7 @@ describe('Hub heap telemetry', function () {
       http: { webrtcPeers: new Set(['w1']) },
       _bitcoinBlockTips: new Set(['aa']),
       _workQueue: [],
-      _inventoryHtlcById: new Map(),
+      _exchangeClaims: new Map(),
       _sidechainState: { clock: 7 },
       _lastStateWriteBytes: 12345
     };

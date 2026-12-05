@@ -42,6 +42,7 @@ const {
   identitySigner
 } = require('../functions/hubAccountVault');
 const { readHubAdminTokenFromBrowser } = require('../functions/hubAdminTokenBrowser');
+const { parseMasterKeyInput, NOTES_STORAGE_KEY } = require('../functions/identityHomeView');
 const FabricHubAdminTokenNotice = require('./fabricIdentity/FabricHubAdminTokenNotice');
 const {
   DEFAULT_LOCK_TIMEOUT_MINUTES,
@@ -192,7 +193,7 @@ function lockPasswordProblem (a, b) {
  * @param {object} props
  * @param {object|null} [props.currentIdentity] The Hub shell's in-memory identity (authoritative when set).
  * @param {string} [props.defaultNetwork] Network for new identities (the Hub's Bitcoin network).
- * @param {string} [props.initialLoginMethod] `generate` | `import` | `restore`
+ * @param {string} [props.initialLoginMethod] `generate` | `import` | `restore` | `master`
  * @param {boolean} [props.postSetupFlow]
  * @param {boolean} [props.suppressForgetAndLinkedChrome]
  * @param {number} [props.lockTimeoutMs] Tests only.
@@ -247,6 +248,7 @@ function IdentityManager (props) {
   const [lockPasswordConfirm, setLockPasswordConfirm] = React.useState('');
   const [restorePhrase, setRestorePhrase] = React.useState('');
   const [restoreReplace, setRestoreReplace] = React.useState(false);
+  const [masterInput, setMasterInput] = React.useState('');
   const [importVault, setImportVault] = React.useState(null);
   const [importPassword, setImportPassword] = React.useState('');
   const [unlockPassword, setUnlockPassword] = React.useState('');
@@ -271,6 +273,7 @@ function IdentityManager (props) {
     setLockPasswordConfirm('');
     setRestorePhrase('');
     setRestoreReplace(false);
+    setMasterInput('');
     setImportVault(null);
     setImportPassword('');
   };
@@ -357,8 +360,12 @@ function IdentityManager (props) {
     }
   };
 
-  /** Seal a master from a recovery phrase into a new vault and unlock it. */
-  const createFromPhrase = async (mnemonic, failedCopy) => {
+  /**
+   * Seal a master into a new vault and unlock it. A replaced vault takes its
+   * Identity Home notes with it: they described the old master's keys.
+   * @param {function(): string} masterOf Runs after the password check.
+   */
+  const createFromMaster = async (masterOf, failedCopy) => {
     const problem = lockPasswordProblem(lockPassword, lockPasswordConfirm);
     if (problem) {
       setError(problem);
@@ -368,9 +375,11 @@ function IdentityManager (props) {
     setError(null);
     await nextTick();
     try {
-      const master = masterFromMnemonic(mnemonic, passphrase);
+      const master = masterOf();
       const created = createVault({ master, lockPassword, account: 0, network: defaultNetwork });
+      const replacing = isAccountVault(storedRecord());
       if (!saveVault(created.vault)) return;
+      if (replacing) removeStorageKey(NOTES_STORAGE_KEY);
       finishUnlocked(created.identity);
     } catch (e) {
       console.error('[IDENTITY]', 'Create identity failed:', safeIdentityErr(e));
@@ -378,6 +387,26 @@ function IdentityManager (props) {
     } finally {
       setBusy(false);
     }
+  };
+
+  const createFromPhrase = (mnemonic, failedCopy) => createFromMaster(
+    () => masterFromMnemonic(mnemonic, passphrase),
+    failedCopy
+  );
+
+  const handleMasterKey = () => {
+    let master = '';
+    try {
+      master = parseMasterKeyInput(masterInput);
+    } catch (e) {
+      setError(e.message);
+      return;
+    }
+    if (isAccountVault(storedRecord()) && !restoreReplace) {
+      setError(copy.masterKey.existing);
+      return;
+    }
+    void createFromMaster(() => master, copy.masterKey.failed);
   };
 
   const handleCreate = () => {
@@ -934,6 +963,59 @@ function IdentityManager (props) {
     </>
   );
 
+  const renderMasterKey = () => (
+    <>
+      <Header as="h4">{copy.masterKey.title}</Header>
+      <Message info size="small">
+        <Message.Header>{copy.masterKey.howTitle}</Message.Header>
+        <ul style={{ margin: '0.5em 0 0 1em', paddingLeft: '0.5em' }}>
+          {copy.masterKey.how.map((line, i) => <li key={i}>{line}</li>)}
+        </ul>
+        <p style={{ marginTop: '0.5em' }}>{copy.masterKey.safety}</p>
+      </Message>
+      <Form style={{ maxWidth: 520 }}>
+        <Form.Field>
+          <label htmlFor="fabric-restore-master-xprv">{copy.masterKey.keyLabel}</label>
+          <textarea
+            id="fabric-restore-master-xprv"
+            rows={3}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={copy.masterKey.keyPlaceholder}
+            value={masterInput}
+            disabled={busy}
+            onChange={(e) => setMasterInput(e.target.value)}
+            style={{ fontFamily: 'monospace' }}
+          />
+        </Form.Field>
+        <LockPasswordFields
+          idPrefix="fabric-master-password"
+          value={lockPassword}
+          confirm={lockPasswordConfirm}
+          onChange={setLockPassword}
+          onConfirmChange={setLockPasswordConfirm}
+          disabled={busy}
+        />
+        {hasStoredVault ? (
+          <Form.Field>
+            <Checkbox
+              checked={restoreReplace}
+              onChange={(e, d) => setRestoreReplace(!!d.checked)}
+              label={copy.restore.replace}
+            />
+          </Form.Field>
+        ) : null}
+      </Form>
+      <div style={{ marginTop: '0.75em' }}>
+        <Button primary size="small" icon labelPosition="left" loading={busy} disabled={busy || !masterInput.trim()} onClick={handleMasterKey}>
+          <Icon name="key" aria-hidden="true" />
+          {copy.masterKey.submit}
+        </Button>
+        {backButton}
+      </div>
+    </>
+  );
+
   const renderImport = () => (
     <>
       <Header as="h4">{copy.importBackup.title}</Header>
@@ -1021,6 +1103,10 @@ function IdentityManager (props) {
           <Icon name="redo" aria-hidden="true" />
           {copy.chooser.restore}
         </Button>
+        <Button fluid icon labelPosition="left" title={copy.chooser.masterKeyTitle} onClick={() => setLoginMethod('master')}>
+          <Icon name="key" aria-hidden="true" />
+          {copy.chooser.masterKey}
+        </Button>
       </div>
     </>
   );
@@ -1030,6 +1116,7 @@ function IdentityManager (props) {
   else if (loginMethod === 'generate') body = renderCreate();
   else if (loginMethod === 'restore') body = renderRestore();
   else if (loginMethod === 'import') body = renderImport();
+  else if (loginMethod === 'master') body = renderMasterKey();
   else body = renderChooser();
 
   return (

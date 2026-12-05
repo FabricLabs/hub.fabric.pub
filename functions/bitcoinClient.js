@@ -1090,7 +1090,7 @@ async function sendBridgePayment (settings = {}, payment = {}, adminToken = '') 
     throw new Error('Hub Bitcoin RPC base (/services/bitcoin) is required for bridge payments.');
   }
   const token = String(adminToken || '').trim();
-  if (!token) throw new Error('Admin token is required to pay from the Hub wallet.');
+  if (!token) throw new Error('Admin token is required to pay from the Fabric node wallet.');
 
   const to = String(payment.to || '').trim();
   const amountSats = Math.round(Number(payment.amountSats || 0));
@@ -1462,7 +1462,7 @@ async function contributeToPayjoinProposal (settings = {}, sessionId = '', admin
   if (!baseUrl) throw new Error('Payjoin API base URL is not configured.');
   if (!id) throw new Error('Payjoin session ID is required.');
   const token = String(adminToken || '').trim();
-  if (!token) throw new Error('Admin token is required for a Hub payjoin contribution.');
+  if (!token) throw new Error('Admin token is required for a Fabric node payjoin contribution.');
   const root = normalizeBaseUrl(baseUrl).replace(/\/+$/, '');
   const body = {};
   if (options && options.psbt) body.psbt = String(options.psbt);

@@ -185,7 +185,7 @@ class InvoiceListHome extends React.Component {
                     <Icon name="credit card outline" aria-hidden="true" />
                     {L.payments}
                   </Button>
-                  <Button as={Link} to="/services/bitcoin#fabric-bitcoin-faucet" basic size="small" title={L.faucetTitle}>
+                  <Button as={Link} to="/services/bitcoin/faucet" basic size="small" title={L.faucetTitle}>
                     <Icon name="tint" aria-hidden="true" />
                     {L.faucet}
                   </Button>

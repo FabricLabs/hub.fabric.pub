@@ -18,7 +18,7 @@ This document is the **single place** for the overall design of Hub **Beacon epo
 **What we implemented in code (this arc):**
 
 1. **Sidechain document** — `sidechain/STATE`: `{ version, clock, content }` with a monotonic **logical clock** distinct from the beacon’s L1-oriented **epoch counter**.
-2. **Patch path** — RFC6902 patches apply to **`content`**; canonical signing string for federation (`SidechainStatePatch` kind) in `functions/sidechainState.js`.
+2. **Patch path** — RFC6902 patches apply to **`content`**; canonical signing string for federation (`SidechainStatePatch` kind) on `Chain.sidechain`.
 3. **Beacon binding** — Each **`BEACON_EPOCH`** payload includes **`sidechain: { clock, stateDigest }`** so every L1-sealed step commits the **head digest** of the logical document.
 4. **Hub RPC** — `GetSidechainState`, `SubmitSidechainStatePatch` (federation witness **or** admin token when no validators are configured).
 5. **Distributed manifest** — `SIDECHAIN_STATE_PATCH` added to allowed message types for program expectations.
@@ -113,7 +113,7 @@ Beacon epochs optionally attach **`federationWitness`** over **`signingStringFor
 
 1. ~~**Unsealed patches**~~ — **Done in core/Hub:** `sidechain/JOURNAL` + `resolveStateForBeaconTip` (snapshot → digest-match → genesis, then replay unsealed). Patch submits use `createSerializeQueue`.
 2. **Cross-hub replication** — Other federation members need the **same** rules: ingest epochs + patches, store snapshots, run identical reorg logic. Today this is **single-hub** oriented; wire body helpers exist (`encodeSidechainStatePatchMessage`).
-3. **P2P wire type** — Submit patches via **`SIDECHAIN_STATE_PATCH`** on Fabric P2P / WebSocket (body helpers in `@fabric/core/functions/sidechainState`; HTTP POST `/services/distributed/sidechain/patches` available). Dedicated outer opcode still pending.
+3. **P2P wire type** — Submit patches via **`SIDECHAIN_STATE_PATCH`** on Fabric P2P / WebSocket (body helpers on `Chain.sidechain`; HTTP POST `/services/distributed/sidechain/patches` available). Dedicated outer opcode still pending.
 4. **Tests** — Unit coverage for journal/restore/policy; expand integration reorg + RPC.
 
 **Medium-term (product & audit)**
@@ -143,8 +143,7 @@ Beacon epochs optionally attach **`federationWitness`** over **`signingStringFor
 | File | Responsibility |
 |------|------------------|
 | `contracts/beacon.js` | Thin Hub subclass of `@fabric/core` `types/beacon` (Hub name default; epoch chain, reorg prune, fail-closed witnesses, and ready-round retry finalize live in core) |
-| `functions/sidechainState.js` | Re-exports `@fabric/core/functions/sidechainState` (vendored `fabricStatechain.js` fallback) |
-| `@fabric/core/functions/sidechainState` | Digests, patch + path policy, journal, restore, serialize queue, wire body helpers |
+| `@fabric/core` `Chain.sidechain` | Digests, patch + path policy, journal, restore, serialize queue, wire body helpers |
 | `services/hub.js` | RPC + HTTP sidechain routes, epoch snapshot + journal seal, reorg/reconcile via `resolveStateForBeaconTip` |
 | `functions/fabricDistributedExecution.js` | Hub facade for `@fabric/core` Machine / Program / federation signing (not `types/distributedExecution.js`) |
 | `tests/beacon.reorg.test.js`, `tests/sidechainState.test.js` | Unit coverage |

@@ -95,7 +95,7 @@ const APPLICATION_CONTRACT_BODY_META = Object.freeze({
 function buildApplicationContractBodyTypes () {
   let bodyTypes = null;
   try {
-    bodyTypes = require('@fabric/core/functions/applicationNamespaces').CONTRACT_BODY_TYPES;
+    bodyTypes = require('@fabric/core/types/contract').namespaces.CONTRACT_BODY_TYPES;
   } catch (_) {
     bodyTypes = null;
   }

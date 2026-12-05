@@ -7,7 +7,7 @@
  * Persistence: `contract-message-queue/<contractId>.json` + INDEX.
  */
 
-const core = require('@fabric/core/functions/contractMessageQueue');
+const core = require('@fabric/core/types/contract').Journal.queue;
 
 const FS_ROOT = 'contract-message-queue';
 const INDEX_PATH = `${FS_ROOT}/INDEX.json`;

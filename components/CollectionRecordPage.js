@@ -2,7 +2,7 @@
 
 const React = require('react');
 const { Link, Navigate, useParams } = require('react-router-dom');
-const { Button, Container, Header, Icon, List, Message, Segment } = require('semantic-ui-react');
+const { Container, Header, List, Message, Segment } = require('semantic-ui-react');
 const collectionRecords = require('../functions/collectionRecords');
 const { browserContractsClient } = require('../functions/hubContractsBrowser');
 const { readHubAdminTokenFromBrowser } = require('../functions/hubAdminTokenBrowser');
@@ -47,10 +47,6 @@ function CollectionRecordPage (props) {
   const empty = done && (!record || record.missing || record.record == null);
   return (
     <Container style={{ maxWidth: 980, margin: '1em auto 2em', padding: '0 0.75em' }}>
-      <Button as={Link} to="/" basic size="small" style={{ marginBottom: '1em' }}>
-        <Icon name="arrow left" aria-hidden="true" />
-        {c.back}
-      </Button>
       {!done ? <Segment loading style={{ minHeight: '6em' }}>{c.loading}</Segment> : null}
       {empty ? <Message info>{c.notFound}</Message> : null}
       {done && !empty ? (

@@ -7,7 +7,7 @@ const { Link, useNavigate } = require('react-router-dom');
 // Semantic UI
 const {
   Button,
-  Divider,
+  Dropdown,
   Form,
   Header,
   Icon,
@@ -39,6 +39,11 @@ const {
   mergeInventoryDocumentsIntoMap
 } = require('../functions/documentInventoryList');
 const { useHubHttpAvailable, useHubMeshAvailable } = require('./hubUiRuntime');
+const {
+  LIBRARY_FILTER_ALL,
+  LIBRARY_FILTER_OPTIONS,
+  filterLibraryDocuments
+} = require('../functions/documentLibraryFilter');
 const t = require('../locales/en');
 
 const dl = t.documents.list;
@@ -92,6 +97,9 @@ function DocumentsPage (props) {
   const [createDocName, setCreateDocName] = React.useState('');
   const [createDocContent, setCreateDocContent] = React.useState('');
   const [showCreateDoc, setShowCreateDoc] = React.useState(false);
+  const [libraryFilter, setLibraryFilter] = React.useState(LIBRARY_FILTER_ALL);
+  const [libraryQuery, setLibraryQuery] = React.useState('');
+  const fileInputRef = React.useRef(null);
   const [recentDocId, setRecentDocId] = React.useState(null);
   const [, setNetworkStatusTick] = React.useState(0);
   const [catalogHttpFallbackError, setCatalogHttpFallbackError] = React.useState(null);
@@ -283,11 +291,12 @@ function DocumentsPage (props) {
 
   mergeInventoryDocumentsIntoMap(docsById, collectInventoryDocuments(peersState));
 
-  const docs = Object.values(docsById)
+  const libraryDocs = Object.values(docsById)
     .filter((d) => d && d.id)
     .sort((a, b) => compareDocumentsByHostOfferThenPurchasePrice(a, b, distributeProposalsState));
+  const docs = filterLibraryDocuments(libraryDocs, libraryFilter, libraryQuery);
 
-  const docsResetKey = `${docs.length}:${docs[0] && docs[0].id}:${docs[docs.length - 1] && docs[docs.length - 1].id}`;
+  const docsResetKey = `${libraryFilter}:${libraryQuery}:${docs.length}:${docs[0] && docs[0].id}:${docs[docs.length - 1] && docs[docs.length - 1].id}`;
   const {
     slice: docsSlice,
     page: docsListActivePage,
@@ -391,10 +400,6 @@ function DocumentsPage (props) {
           style={{ display: 'flex', alignItems: 'center', gap: '0.75em', flexWrap: 'wrap', marginBottom: '0.25em' }}
           role="banner"
         >
-          <Button basic size="small" as={Link} to="/">
-            <Icon name="arrow left" aria-hidden="true" />
-            {dl.home}
-          </Button>
           <div
             style={{
               position: 'relative',
@@ -421,7 +426,7 @@ function DocumentsPage (props) {
                 border: 0
               }}
             >
-              {dl.countSr(docs.length)}
+              {dl.countSr(libraryDocs.length)}
             </span>
             <Label
               size="small"
@@ -429,18 +434,123 @@ function DocumentsPage (props) {
               style={{ verticalAlign: 'middle' }}
               aria-hidden="true"
             >
-              {docs.length}
+              {libraryDocs.length}
             </Label>
+          </div>
+          <div
+            style={{ marginLeft: 'auto', display: 'flex', gap: '0.5em', flexWrap: 'wrap' }}
+            role="toolbar"
+            aria-label={dl.add.toolbarLabel}
+          >
+            <Button
+              size="small"
+              primary={!showCreateDoc}
+              basic={showCreateDoc}
+              icon
+              labelPosition="left"
+              type="button"
+              onClick={() => setShowCreateDoc((v) => !v)}
+              disabled={!hasEncryptionKey}
+              title={hasEncryptionKey ? dl.add.newTextTitle : dl.add.needKeyTitle}
+              aria-expanded={showCreateDoc}
+              aria-controls="documents-create-panel"
+            >
+              <Icon name={showCreateDoc ? 'minus' : 'plus'} />
+              {dl.add.newText}
+            </Button>
+            <Button
+              size="small"
+              basic
+              icon
+              labelPosition="left"
+              type="button"
+              loading={busy && !!file}
+              disabled={busy || !hasEncryptionKey}
+              title={hasEncryptionKey ? dl.add.uploadTitle : dl.add.needKeyTitle}
+              onClick={() => fileInputRef.current && fileInputRef.current.click()}
+            >
+              <Icon name="upload" />
+              {dl.add.upload}
+            </Button>
+            <input
+              ref={fileInputRef}
+              id="documents-add-file"
+              type="file"
+              aria-label={dl.add.fileLabel}
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const picked = e && e.target && e.target.files ? e.target.files[0] : null;
+                if (e && e.target) e.target.value = '';
+                void onPickFile(picked);
+              }}
+              disabled={busy || !hasEncryptionKey}
+            />
           </div>
         </div>
 
-        <Divider />
+        {hasEncryptionKey && showCreateDoc && (
+          <Segment id="documents-create-panel" secondary loading={busy} style={{ marginTop: '0.75em' }}>
+            <p style={{ color: '#666', marginTop: 0 }}>
+              {dl.add.intro}
+              {distributeEnabled ? (
+                <>
+                  {' '}{dl.add.distributeBefore}{' '}
+                  <Link to="/services/bitcoin">{dl.add.distributeLink}</Link>.
+                </>
+              ) : null}
+            </p>
+            <Form style={{ maxWidth: 640 }} onSubmit={onCreateDocument}>
+              <Form.Field>
+                <label htmlFor="documents-create-name">{dl.add.nameLabel}</label>
+                <Input
+                  id="documents-create-name"
+                  placeholder={dl.add.namePlaceholder}
+                  value={createDocName}
+                  onChange={(e) => setCreateDocName(e.target.value)}
+                />
+              </Form.Field>
+              <Form.Field>
+                <label htmlFor="documents-create-content">{dl.add.contentLabel}</label>
+                <Form.TextArea
+                  id="documents-create-content"
+                  placeholder={dl.add.contentPlaceholder}
+                  value={createDocContent}
+                  onChange={(e) => setCreateDocContent(e.target.value)}
+                  rows={6}
+                  style={{ fontFamily: 'monospace' }}
+                />
+              </Form.Field>
+              <Button size="small" primary type="submit" disabled={!createDocContent.trim()}>
+                <Icon name="save" />
+                {dl.add.create}
+              </Button>
+              <Button size="small" basic type="button" onClick={() => { setShowCreateDoc(false); setCreateDocName(''); setCreateDocContent(''); }}>
+                {t.common.actions.cancel}
+              </Button>
+            </Form>
+            <details className="hub-developer-details" style={{ marginTop: '0.75em', fontSize: '0.9em', color: '#666' }}>
+              <summary>{t.common.developerDetails}</summary>
+              {dl.add.devPricing}
+            </details>
+          </Segment>
+        )}
+
+        {error && (
+          <Message
+            negative
+            style={{ marginTop: '1em' }}
+            onDismiss={() => setError(null)}
+          >
+            <Message.Header>{dl.add.errorTitle}</Message.Header>
+            <p style={{ margin: '0.35em 0 0' }}>{error}</p>
+          </Message>
+        )}
 
         {catalogHttpFallbackError && !hasNetworkSnapshot && (
           <Message
             warning
             size="small"
-            style={{ marginBottom: '1em' }}
+            style={{ margin: '1em 0' }}
             onDismiss={() => setCatalogHttpFallbackError(null)}
           >
             <Message.Header>{dl.catalogErrorTitle}</Message.Header>
@@ -464,7 +574,7 @@ function DocumentsPage (props) {
               ? dl.identity.titleLocked
               : dl.identity.titleNone;
           return (
-            <Message info style={{ marginBottom: '1em' }}>
+            <Message info style={{ margin: '1em 0' }}>
               <Message.Header>{title}</Message.Header>
               <p style={{ margin: '0.35em 0 0', color: '#444' }}>
                 {dl.identity.intro} {fabricIdentityNeedFullKeyPlain(identity)}
@@ -489,87 +599,6 @@ function DocumentsPage (props) {
           );
         })()}
 
-        {hasEncryptionKey && (
-          <Segment loading={busy}>
-            <Header as="h3">{dl.add.title}</Header>
-            <p style={{ color: '#666' }}>
-              {dl.add.intro}
-              {distributeEnabled ? (
-                <>
-                  {' '}{dl.add.distributeBefore}{' '}
-                  <Link to="/services/bitcoin">{dl.add.distributeLink}</Link>.
-                </>
-              ) : null}
-            </p>
-            <details className="hub-developer-details" style={{ marginBottom: '0.75em', fontSize: '0.9em', color: '#666' }}>
-              <summary>{t.common.developerDetails}</summary>
-              {dl.add.devPricing}
-            </details>
-            <Button
-              size="small"
-              basic
-              icon
-              labelPosition="left"
-              onClick={() => setShowCreateDoc((v) => !v)}
-              style={{ marginBottom: showCreateDoc ? '1em' : 0 }}
-              aria-expanded={showCreateDoc}
-            >
-              <Icon name={showCreateDoc ? 'minus' : 'plus'} />
-              {dl.add.newText}
-            </Button>
-            {showCreateDoc && (
-              <Form style={{ marginTop: '0.75em', maxWidth: 560 }}>
-                <Form.Field>
-                  <label htmlFor="documents-create-name">{dl.add.nameLabel}</label>
-                  <Input
-                    id="documents-create-name"
-                    placeholder={dl.add.namePlaceholder}
-                    value={createDocName}
-                    onChange={(e) => setCreateDocName(e.target.value)}
-                  />
-                </Form.Field>
-                <Form.Field>
-                  <label htmlFor="documents-create-content">{dl.add.contentLabel}</label>
-                  <Form.TextArea
-                    id="documents-create-content"
-                    placeholder={dl.add.contentPlaceholder}
-                    value={createDocContent}
-                    onChange={(e) => setCreateDocContent(e.target.value)}
-                    rows={6}
-                    style={{ fontFamily: 'monospace' }}
-                  />
-                </Form.Field>
-                <Button size="small" primary onClick={onCreateDocument} disabled={!createDocContent.trim()}>
-                  <Icon name="save" />
-                  {dl.add.create}
-                </Button>
-                <Button size="small" basic type="button" onClick={() => { setShowCreateDoc(false); setCreateDocName(''); setCreateDocContent(''); }}>
-                  {t.common.actions.cancel}
-                </Button>
-              </Form>
-            )}
-            <div style={{ marginTop: showCreateDoc ? '1em' : 0 }}>
-              <label htmlFor="documents-add-file" style={{ display: 'block', marginBottom: '0.5em', color: '#666' }}>{dl.add.fileLabel}</label>
-              <Input
-                id="documents-add-file"
-                type="file"
-                onChange={(e) => onPickFile(e && e.target && e.target.files ? e.target.files[0] : null)}
-                disabled={busy || !hasEncryptionKey}
-              />
-            </div>
-            {error && (
-              <Message
-                negative
-                style={{ marginTop: '1em' }}
-                onDismiss={() => setError(null)}
-              >
-                <Message.Header>{dl.add.errorTitle}</Message.Header>
-                <p style={{ margin: '0.35em 0 0' }}>{error}</p>
-              </Message>
-            )}
-          </Segment>
-        )}
-
         {distributeEnabled ? (
           <Segment>
             <DistributeProposalsList bridgeRef={props.bridgeRef} embedded />
@@ -577,43 +606,70 @@ function DocumentsPage (props) {
         ) : null}
 
         <Segment>
-          <Header as="h3" id="documents-catalog-heading" style={{ marginBottom: '0.25em' }}>{dl.catalog.title}</Header>
-          <p style={{ color: '#666', marginTop: 0 }}>{dl.catalog.summary}</p>
-          <Button
-            type="button"
-            size="small"
-            icon
-            labelPosition="left"
-            basic
-            onClick={() => typeof props.onListDocuments === 'function' && props.onListDocuments()}
-            disabled={busy}
+          <div
+            style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75em', flexWrap: 'wrap' }}
           >
-            <Icon name="refresh" />
-            {t.common.actions.refresh}
-          </Button>
-          {(documentMarketAccumulate || inventoryCatalog || meshAvailable) && (
-            <Button
-              type="button"
-              size="small"
-              icon
-              labelPosition="left"
-              basic
-              onClick={() => {
-                const bridge = props.bridgeRef && props.bridgeRef.current;
-                if (bridge && typeof bridge.sendRefreshDocumentMarketRequest === 'function') {
-                  bridge.sendRefreshDocumentMarketRequest();
-                }
-                if (bridge && typeof bridge.requestConnectedPeerInventories === 'function') {
-                  bridge.requestConnectedPeerInventories();
-                }
-              }}
-              disabled={busy}
-              title={dl.catalog.askPeersTitle}
+            <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+              <Header as="h3" id="documents-catalog-heading" style={{ margin: 0 }}>{dl.catalog.title}</Header>
+              <p style={{ color: '#666', margin: '0.25em 0 0' }}>{dl.catalog.summary}</p>
+            </div>
+            <div
+              style={{ marginLeft: 'auto', display: 'flex', gap: '0.4em', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end' }}
+              role="toolbar"
+              aria-label={dl.catalog.toolbarLabel}
+              aria-controls="documents-catalog-list"
             >
-              <Icon name="exchange" />
-              {dl.catalog.askPeers}
-            </Button>
-          )}
+              <Input
+                size="small"
+                icon="search"
+                iconPosition="left"
+                placeholder={dl.catalog.searchPlaceholder}
+                aria-label={dl.catalog.searchPlaceholder}
+                value={libraryQuery}
+                onChange={(e) => setLibraryQuery(e.target.value)}
+                style={{ width: '12em' }}
+              />
+              <Dropdown
+                selection
+                compact
+                aria-label={dl.catalog.filterLabel}
+                options={LIBRARY_FILTER_OPTIONS.map((key) => ({ key, value: key, text: dl.catalog.filters[key] }))}
+                value={libraryFilter}
+                onChange={(e, d) => setLibraryFilter(d.value)}
+                style={{ minWidth: '9em' }}
+              />
+              <Button
+                type="button"
+                size="small"
+                icon="refresh"
+                basic
+                onClick={() => typeof props.onListDocuments === 'function' && props.onListDocuments()}
+                disabled={busy}
+                title={dl.catalog.refreshTitle}
+                aria-label={t.common.actions.refresh}
+              />
+              {(documentMarketAccumulate || inventoryCatalog || meshAvailable) && (
+                <Button
+                  type="button"
+                  size="small"
+                  icon="exchange"
+                  basic
+                  onClick={() => {
+                    const bridge = props.bridgeRef && props.bridgeRef.current;
+                    if (bridge && typeof bridge.sendRefreshDocumentMarketRequest === 'function') {
+                      bridge.sendRefreshDocumentMarketRequest();
+                    }
+                    if (bridge && typeof bridge.requestConnectedPeerInventories === 'function') {
+                      bridge.requestConnectedPeerInventories();
+                    }
+                  }}
+                  disabled={busy}
+                  title={dl.catalog.askPeersTitle}
+                  aria-label={dl.catalog.askPeers}
+                />
+              )}
+            </div>
+          </div>
           {inventoryCatalog && (
             <Message info size="small" style={{ marginTop: '1em' }} data-testid="hub-inventory-catalog">
               <Message.Header>{dl.catalog.peerFilesTitle}</Message.Header>
@@ -635,7 +691,7 @@ function DocumentsPage (props) {
               </p>
             </Message>
           )}
-          {(!hasNetworkSnapshot && !inventoryCatalog && allDocs.length === 0 && docs.length === 0) ? (
+          {(!hasNetworkSnapshot && !inventoryCatalog && allDocs.length === 0 && libraryDocs.length === 0) ? (
             <Segment
               placeholder
               style={{ marginTop: '1em', minHeight: '20vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
@@ -652,7 +708,7 @@ function DocumentsPage (props) {
             </Segment>
           ) : (
             <>
-            <List divided relaxed style={{ marginTop: '1em' }}>
+            <List divided relaxed style={{ marginTop: '1em' }} id="documents-catalog-list">
               {docsSlice.map((doc) => {
                 const labels = [];
                 if (doc.isPublished) {
@@ -887,7 +943,9 @@ function DocumentsPage (props) {
               {docs.length === 0 && (
                 <List.Item>
                   <List.Content>
-                    <List.Description style={{ color: '#666' }}>{dl.catalog.empty}</List.Description>
+                    <List.Description style={{ color: '#666' }}>
+                      {libraryDocs.length === 0 ? dl.catalog.empty : dl.catalog.noMatch}
+                    </List.Description>
                   </List.Content>
                 </List.Item>
               )}

@@ -13,7 +13,7 @@ const bitcoin = require('bitcoinjs-lib');
 const ecc = require('@fabric/core/types/ecc');
 const Key = require('@fabric/core/types/key');
 const Hub = require('../services/hub');
-const sidechainState = require('../functions/sidechainState');
+const sidechainState = require('@fabric/core/types/chain').sidechain;
 const Federation = require('@fabric/core/types/federation');
 const federationVault = require('../functions/federationVault');
 

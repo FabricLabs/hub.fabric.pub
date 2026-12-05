@@ -156,11 +156,14 @@ module.exports = (env, argv) => {
       // @fabric/core types/message → types/federation → types/service reaches the TCP Peer
       // (service.js lazy-requires ./peer for FabricShell). The browser never builds one;
       // the NOISE WASM loader and `net` only run inside it.
-      'noise-protocol-stream/noise-stream': false
+      'noise-protocol-stream/noise-stream': false,
+      // blessed's optional terminal widget backends (core CLI only).
+      'term.js': false,
+      'pty.js': false
     },
     fallback: {
       // @fabric/core/functions/fabricNativeAccel lazy-requires fs only on Node; stub in browser bundle.
-      // Key's wallet-file fallback pulls fabricWalletIdentity → Environment, which use os.homedir()
+      // Key.loadIdentityFromWalletFile pulls Environment, which uses os.homedir()
       // on Node. The browser never calls that path.
       "fs": false,
       "net": false,
@@ -169,6 +172,18 @@ module.exports = (env, argv) => {
       // starts a blob Worker and must not pull the Node module into the graph.
       "child_process": false,
       "worker_threads": false,
+      // @fabric/core types/message → … → types/service → types/peer (`dns`) and
+      // the CLI (`readline`, blessed: `assert`, `zlib`), plus core services on
+      // jayson (`http`, `https`, `tls`) and zeromq's cmake-ts loader (`module`).
+      // All Node-only; the browser never reaches them.
+      "assert": false,
+      "dns": false,
+      "http": false,
+      "https": false,
+      "module": false,
+      "readline": false,
+      "tls": false,
+      "zlib": false,
       "crypto": browserCrypto,
       "node:crypto": browserCrypto,
       "path": require.resolve("path-browserify"),

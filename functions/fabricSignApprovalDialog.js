@@ -21,7 +21,7 @@ function plainText (value, max = 200) {
 }
 
 const SHARE_TEXT = {
-  identity: 'this Hub’s Fabric identity (its public key)',
+  identity: 'this Fabric node’s Fabric identity (its public key)',
   wallet: 'the account’s wallet public keys, which reveal its balance and history',
   cosigner: 'the account’s cosigner public key'
 };
@@ -39,11 +39,11 @@ function fabricSignApprovalDialog (msg = {}) {
     return {
       type: 'question',
       title: 'Pair with a signer',
-      message: `Pair ${label ? `“${label}”` : 'a signer'} with this Hub?`,
+      message: `Pair ${label ? `“${label}”` : 'a signer'} with this Fabric node?`,
       detail: [
         code ? `Pairing code: ${code}\n\nCheck that the other screen shows the same code. If it doesn’t, cancel.` : null,
         `Signer key ${from}.`,
-        'Once paired, it can ask this Hub to sign for it: sign-ins, shared-wallet signatures, messages. ' +
+        'Once paired, it can ask this Fabric node to sign for it: sign-ins, shared-wallet signatures, messages. ' +
           'Each request waits for you here unless one of your signer rules answers it. Only pair with a signer you control.'
       ].filter(Boolean).join('\n\n'),
       buttons: ['Pair', 'Cancel'],
@@ -87,7 +87,7 @@ function fabricSignApprovalDialog (msg = {}) {
   return {
     type: 'question',
     title: 'Sign in',
-    message: `Sign in to ${origin} as this Hub?`,
+    message: `Sign in to ${origin} as this Fabric node?`,
     detail: lines.join('\n\n'),
     buttons: ['Sign in', 'Decline'],
     defaultId: 1,

@@ -11,7 +11,6 @@
  */
 
 const COLLECTION = 'documentoffers';
-const EARLIER_QUOTES_MAX = 4;
 
 // Smallest HTLC that settles on Bitcoin mainnet (dust + claim fee at 1 sat/vB);
 // the literal covers `@fabric/core` pins from before the constant existed.
@@ -182,38 +181,6 @@ function itemsFromInventoryMessage (message) {
   return Array.isArray(items) ? items : [];
 }
 
-/**
- * Compact buyer-facing HTLC quote from an inventory item. Drops seller secrets
- * (`preimageHex`, content keys) so the offer book never stores unlock material.
- *
- * @param {Object} [htlc]
- * @returns {Object|undefined}
- */
-function compactInventoryHtlc (htlc) {
-  if (!htlc || typeof htlc !== 'object') return undefined;
-  const settlementId = String(htlc.settlementId || '').trim();
-  const paymentAddress = String(htlc.paymentAddress || '').trim();
-  if (!settlementId || !paymentAddress) return undefined;
-  const out = {
-    kind: htlc.kind ? String(htlc.kind).slice(0, 64) : 'P2TR_SCRIPT_PATH',
-    settlementId: settlementId.slice(0, 64),
-    paymentAddress: paymentAddress.slice(0, 128)
-  };
-  if (htlc.paymentHashHex) out.paymentHashHex = String(htlc.paymentHashHex).trim().toLowerCase().slice(0, 64);
-  const amt = Number(htlc.amountSats);
-  if (Number.isFinite(amt) && amt > 0) out.amountSats = Math.round(amt);
-  if (htlc.amountBtc) out.amountBtc = String(htlc.amountBtc).slice(0, 32);
-  if (htlc.bitcoinUri) out.bitcoinUri = String(htlc.bitcoinUri).slice(0, 512);
-  const rh = Number(htlc.refundLockHeight);
-  if (Number.isFinite(rh) && rh > 0) out.refundLockHeight = Math.round(rh);
-  const lb = Number(htlc.locktimeDeltaBlocks);
-  if (Number.isFinite(lb) && lb > 0) out.locktimeDeltaBlocks = Math.round(lb);
-  if (htlc.sellerPublicKeyHex) {
-    out.sellerPublicKeyHex = String(htlc.sellerPublicKeyHex).trim().slice(0, 66);
-  }
-  return out;
-}
-
 function normalizeInventoryItem (item, peer) {
   if (!item || typeof item !== 'object') return null;
   const documentId = normalizeDocumentId(
@@ -230,7 +197,15 @@ function normalizeInventoryItem (item, peer) {
     : (item.id ? String(item.id).slice(0, 64) : 'document');
   const published = item.published === true
     || (typeof item.published === 'string' && item.published.length > 0);
-  const htlc = compactInventoryHtlc(item.htlc);
+  // A priced listing bought through a document exchange (core `Document#inventoryItem`).
+  const exchange = item.sealed === true && Number(item.exchange) === 1
+    ? {
+        sealed: true,
+        exchange: 1,
+        ...(Number.isSafeInteger(Number(item.blobTotal)) && Number(item.blobTotal) > 0 ? { blobTotal: Number(item.blobTotal) } : {}),
+        ...(Number.isSafeInteger(Number(item.rateSats)) && Number(item.rateSats) >= 0 ? { rateSats: Number(item.rateSats) } : {})
+      }
+    : {};
   return {
     id: offerRecordId(documentId, key),
     documentId,
@@ -247,7 +222,7 @@ function normalizeInventoryItem (item, peer) {
     receivedAt: new Date().toISOString(),
     local: false,
     ...documentContractFields(item),
-    ...(htlc ? { htlc } : {})
+    ...exchange
   };
 }
 
@@ -273,9 +248,6 @@ function replacePeerOffers (map, peer, items, opts = {}) {
   const out = map && typeof map === 'object' ? map : {};
   const key = peerKey(peer);
   const inventoryId = opts.inventoryId ? String(opts.inventoryId).slice(0, 64) : null;
-  // A reply without quotes (a resync after the seller reconnects) must not take away
-  // a quote the buyer may already have paid.
-  const quotes = {};
   for (const id of Object.keys(out)) {
     const row = out[id];
     if (!row) continue;
@@ -286,34 +258,12 @@ function replacePeerOffers (map, peer, items, opts = {}) {
     });
     if (rowKey !== key) continue;
     if (inventoryId && row.inventoryId === inventoryId) continue;
-    if ((row.htlc || (row.earlierQuotes && row.earlierQuotes.length)) && row.documentId) {
-      quotes[row.documentId] = row;
-      // A later page of this snapshot may list the document; hold the quote for it,
-      // through at most one snapshot that doesn't.
-      if (inventoryId && !row.quoteHeld) {
-        out[id] = Object.assign({}, row, { inventoryId, quoteHeld: true });
-        continue;
-      }
-    }
     delete out[id];
   }
   const saved = [];
   for (const item of (Array.isArray(items) ? items : [])) {
     const rec = normalizeInventoryItem(item, peer);
     if (!rec) continue;
-    const current = out[rec.id];
-    const prior = quotes[rec.documentId] || (current && (current.htlc || current.earlierQuotes) ? current : null);
-    const earlier = prior && Array.isArray(prior.earlierQuotes) ? prior.earlierQuotes : [];
-    if (prior && prior.htlc && !rec.htlc && Number(prior.htlc.amountSats) === rec.purchasePriceSats) {
-      rec.htlc = prior.htlc;
-      if (earlier.length) rec.earlierQuotes = earlier;
-    } else if (prior && prior.htlc && (!rec.htlc || prior.htlc.settlementId !== rec.htlc.settlementId)) {
-      // A new price or a new quote: the old quote is no longer the offer, but the buyer
-      // may still pay it, so it stays findable by its settlement id.
-      rec.earlierQuotes = [prior.htlc].concat(earlier).slice(0, EARLIER_QUOTES_MAX);
-    } else if (earlier.length) {
-      rec.earlierQuotes = earlier;
-    }
     if (inventoryId) rec.inventoryId = inventoryId;
     out[rec.id] = rec;
     saved.push(rec);
@@ -597,7 +547,6 @@ module.exports = {
   normalizeMarketPolicy,
   markupListPrice,
   itemsFromInventoryMessage,
-  compactInventoryHtlc,
   normalizeInventoryItem,
   listOffers,
   replacePeerOffers,

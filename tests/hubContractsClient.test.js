@@ -47,7 +47,7 @@ describe('hubContractsClient', function () {
     assert.strictEqual((await client.federationMessages('abc', { since: 3, limit: 5 })).next, 3);
     assert.strictEqual((await client.listMessages({ type: ['A', 'B'], contract: 'c1', limit: 10 })).total, 0);
     assert.deepStrictEqual(await client.getMessage('m1'), { id: 'm1' });
-    assert.deepStrictEqual(await client.getContract('k1'), { contract: null, application: { contractId: 'k1' } });
+    assert.deepStrictEqual(await client.getContract('k1'), { contract: null, application: { contractId: 'k1' }, document: null });
     assert.strictEqual(calls[0].init.credentials, 'include');
     assert.strictEqual(calls[0].init.headers.Accept, 'application/json');
     assert.strictEqual(calls[1].init.headers['X-Path'], 'GET /federations/abc');

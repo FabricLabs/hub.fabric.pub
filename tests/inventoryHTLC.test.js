@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const bitcoin = require('bitcoinjs-lib');
 const ecc = require('@fabric/core/types/ecc');
 const Htlc = require('@fabric/core/types/htlc');
-const publishedDocumentEnvelope = require('../functions/publishedDocumentEnvelope');
+const publishedDocumentEnvelope = require('@fabric/core/types/document').publishEnvelope;
 
 bitcoin.initEccLib(ecc);
 

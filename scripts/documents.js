@@ -2,47 +2,41 @@
 'use strict';
 
 /**
- * Sell and buy documents between Hubs from the command line (inventory HTLC).
+ * Sell and buy documents between Hubs from the command line (document exchanges).
  *
  *   node scripts/documents.js publish  --file <path> | --text <string> [--name n] [--mime m] --price <sats> --instance seller
  *   node scripts/documents.js publish  --id <documentId> --price <sats> --instance owner     (re-list a bought copy)
  *   node scripts/documents.js list     --instance <name>
  *   node scripts/documents.js refresh  --instance buyer [--wait 10]   (ask connected peers for their listings)
  *   node scripts/documents.js offers   [documentId] --instance buyer
- *   node scripts/documents.js buy      <documentId> --from <seller instance|origin> --instance buyer [--via <relay>] [--max <sats>] [--lock <blocks>] [--pay-only] [--wait 120]
- *   node scripts/documents.js open     <documentId> --instance buyer [--preimage <hex>] [--out <path>]
- *   node scripts/documents.js purchases --instance buyer
- *   node scripts/documents.js refund   <settlementId> --instance buyer [--to <address>] [--fee <sats>]
- *   node scripts/documents.js settlement <settlementId> --instance seller
- *   node scripts/documents.js confirm  <settlementId> --txid <txid> --instance seller   (check the payment and deliver)
- *   node scripts/documents.js claim    <settlementId> --instance seller [--to <address>] [--fee <sats>]
+ *   node scripts/documents.js buy      <documentId> --instance buyer [--from <seller instance|origin>] [--via <relay>] [--max <sats>] [--budget <sats>] [--wait 120]
+ *   node scripts/documents.js exchanges --instance <name>   (unfinished exchanges and seller HTLC claims)
  *
- * `buy` asks the seller for its inventory with this Hub's refund key, has this
- * Hub check the quote (refundable to it, at the listed price, `--max`, time left
- * before the lock) and pay it, asks the seller to confirm (the seller then sends
- * the sealed file and the key), and opens it here. `--via` routes the request
- * through a connected relay Hub; `--lock` asks for a refund lock that many blocks
- * out; `--pay-only` stops after paying. A purchase never delivered can be
- * refunded after the lock; the seller must `claim` before it. `--amount <sats>`
- * pays that much without the checks (rehearsing a seller refusing a short payment).
+ * A priced document is sold through a document exchange: the buyer opens it,
+ * the seller quotes the blobs re-keyed for that buyer, the buyer funds an HTLC
+ * to the quoted payment hash, the seller checks the funding and reveals the
+ * secret, and claims the HTLC with it. `buy` hands the document to this Hub's
+ * market agent (it must be on: `settings.market.agent.enable`, never mainnet),
+ * which opens the exchange, pays from the Hub wallet within its budget, and
+ * stores the document once it opens. `--from` asks that seller for its
+ * inventory first (`--via` routes the request through a connected relay Hub);
+ * `--budget` raises the agent's budget; `--max` caps this purchase.
  * Target a Hub with `--hub <origin> --token-file <path>` or `--instance <name>
  * [--network regtest]` from the deploy profile. Add `--json` for raw output.
  */
 
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const net = require('./lib/localNetwork');
 
-const COMMANDS = ['publish', 'list', 'refresh', 'offers', 'buy', 'open', 'purchases', 'refund', 'settlement', 'confirm', 'claim', 'help'];
+const COMMANDS = ['publish', 'list', 'refresh', 'offers', 'buy', 'exchanges', 'help'];
 
 function parseArgs (argv) {
-  const out = { command: 'help', positional: [], network: 'regtest', json: false, payOnly: false };
-  const takes = new Set(['--hub', '--token-file', '--instance', '--network', '--root', '--file', '--text', '--name', '--mime', '--price', '--id', '--from', '--via', '--txid', '--wait', '--max', '--lock', '--amount', '--preimage', '--out', '--to', '--fee']);
+  const out = { command: 'help', positional: [], network: 'regtest', json: false };
+  const takes = new Set(['--hub', '--token-file', '--instance', '--network', '--root', '--file', '--text', '--name', '--mime', '--price', '--id', '--from', '--via', '--wait', '--max', '--budget']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') out.json = true;
-    else if (a === '--pay-only') out.payOnly = true;
     else if (a === '--help' || a === '-h') out.command = 'help';
     else if (takes.has(a)) {
       const value = argv[++i];
@@ -106,17 +100,17 @@ async function rpc (t, method, params = {}, positional = null) {
   return result;
 }
 
-async function sendPayment (t, to, amountSats, memo) {
-  const res = await fetch(`${t.hub}/services/bitcoin`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ method: 'sendpayment', to, amountSats, adminToken: t.token, memo }),
+/** Admin request to this Hub's market agent (`/services/market/agent…`). */
+async function agent (t, method, suffix, body) {
+  const res = await fetch(`${t.hub}/services/market/agent${suffix}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${t.token}` },
+    ...(body ? { body: JSON.stringify(body) } : {}),
     signal: AbortSignal.timeout(60000)
   });
-  const body = await res.json().catch(() => ({}));
-  const txid = body && body.payment && body.payment.txid ? String(body.payment.txid).trim() : '';
-  if (!txid) throw new Error(`payment failed: ${(body && (body.message || body.error)) || `HTTP ${res.status}`}`);
-  return txid;
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((out && (out.error || out.message)) || `market agent: HTTP ${res.status}`);
+  return out;
 }
 
 function sats (n) {
@@ -151,108 +145,42 @@ async function peerId (args, spec, t) {
 
 async function buy (args, t) {
   const documentId = args.positional[0];
-  if (!documentId || !args.from) throw new Error('buy <documentId> --from <seller instance|origin>');
+  if (!documentId) throw new Error('buy <documentId> [--from <seller instance|origin>]');
   const log = (line) => { if (!args.json) console.log(line); };
   const wait = args.wait != null ? Number(args.wait) : 120;
-  const seller = remote(args, args.from);
 
-  const mine = await rpc(t, 'GetNetworkStatus', {}, []);
-  if (!mine.fabricPeerId) throw new Error('this Hub reports no Fabric key for the refund path');
-  const sellerStatus = await rpc(seller, 'GetNetworkStatus', {}, []);
-  if (!sellerStatus.fabricIdentityId) throw new Error('the seller Hub does not report fabricIdentityId (update it)');
-  if (!sellerStatus.fabricPeerId) throw new Error('the seller Hub does not report fabricPeerId');
-  const sellerKey = String(sellerStatus.fabricPeerId).toLowerCase();
-  const via = args.via ? await peerId(args, args.via, t) : null;
-
-  const askedAt = Date.now();
-  await rpc(t, 'RequestPeerInventory', {}, [via || sellerStatus.fabricIdentityId, 'documents', {
-    buyerRefundPublicKey: mine.fabricPeerId,
-    ...(via ? { inventoryTarget: sellerStatus.fabricIdentityId } : {}),
-    ...(args.lock != null ? { htlcLocktimeBlocks: Number(args.lock) } : {})
-  }]);
-  log(`asked ${args.from}${via ? ` via ${args.via}` : ''} for its inventory`);
-
-  const offer = await waitFor(wait, async () => {
-    const r = await rpc(t, 'ListDocumentOffers', { documentId });
-    // Only a quote the seller's own key claims; a relay or another seller may list the same document.
-    return (r.offers || []).find((o) => o.htlc && o.htlc.settlementId &&
-      String(o.htlc.sellerPublicKeyHex || '').toLowerCase() === sellerKey &&
-      Date.parse(o.receivedAt) >= askedAt - 1000) || null;
-  });
-  if (!offer) throw new Error(`no HTLC offer for ${documentId} within ${wait}s (published and priced on the seller?)`);
-  const h = offer.htlc;
-  log(`offer  ${offer.name}  ${sats(h.amountSats)} → ${h.paymentAddress}  refund lock ${h.refundLockHeight}`);
-
-  let txid;
-  if (args.amount != null) {
-    txid = await sendPayment(t, h.paymentAddress, Math.round(Number(args.amount)), `document ${documentId.slice(0, 16)}`);
-    log(`paid   ${txid}  (${sats(args.amount)}, unchecked)`);
-  } else {
-    const paid = await rpc(t, 'PayInventoryHtlc', {
-      settlementId: h.settlementId,
-      ...(args.max != null ? { maxSats: Number(args.max) } : {})
-    });
-    txid = paid.purchase.fundedTxid;
-    log(`paid   ${txid}  (quote checked)`);
+  const status = await agent(t, 'GET', '');
+  if (!status.available) throw new Error(`the market agent is ${status.reason || 'unavailable'} (settings.market.agent.enable, off mainnet)`);
+  if (args.budget != null) {
+    await agent(t, 'PUT', '', { budgetSats: Number(args.budget) });
+    log(`budget ${sats(args.budget)}`);
   }
-  if (args.payOnly) {
-    const result = { documentId, paidSats: Number(args.amount != null ? args.amount : h.amountSats), txid, settlementId: h.settlementId, refundLockHeight: h.refundLockHeight };
-    if (args.json) return console.log(JSON.stringify(result, null, 2));
-    if (args.amount != null) return log('not asking the seller to confirm; an unchecked payment leaves no purchase record, so this Hub cannot refund it');
-    return log(`not asking the seller to confirm; refund after block ${h.refundLockHeight} with: node scripts/documents.js refund ${h.settlementId}`);
+  if (args.from) {
+    const seller = remote(args, args.from);
+    const sellerStatus = await rpc(seller, 'GetNetworkStatus', {}, []);
+    if (!sellerStatus.fabricIdentityId) throw new Error('the seller Hub does not report fabricIdentityId (update it)');
+    const via = args.via ? await peerId(args, args.via, t) : null;
+    await rpc(t, 'RequestPeerInventory', {}, [via || sellerStatus.fabricIdentityId, 'documents', {
+      ...(via ? { inventoryTarget: sellerStatus.fabricIdentityId } : {})
+    }]);
+    log(`asked ${args.from}${via ? ` via ${args.via}` : ''} for its inventory`);
   }
+  const want = await agent(t, 'POST', '/wants', { documentId, ...(args.max != null ? { maxSats: Number(args.max) } : {}) });
+  log(`wanted ${documentId}${want.want && want.want.maxSats != null ? `  up to ${sats(want.want.maxSats)}` : ''}`);
 
-  let confirmed = null;
-  let lastError = null;
-  let waitingSaid = false;
+  let held = null;
   await waitFor(wait, async () => {
-    try {
-      const r = await rpc(seller, 'ConfirmInventoryHtlcPayment', { settlementId: h.settlementId, txid });
-      if (r && r.status === 'pending') {
-        // The seller hands the file over once the payment confirms; asking again is harmless.
-        lastError = r.message;
-        if (!waitingSaid) log(`seller saw the payment; waiting for ${r.required} confirmation${r.required === 1 ? '' : 's'} (${r.confirmations} so far)`);
-        waitingSaid = true;
-        return false;
-      }
-      confirmed = r;
-      return true;
-    } catch (err) {
-      lastError = err.message;
-      return false;
-    }
+    const r = await rpc(t, 'ListDocuments').catch(() => ({ documents: [] }));
+    held = (r.documents || []).find((d) => d.local !== false && (d.id === documentId || d.boughtAs === documentId)) || null;
+    return !!held;
   });
-  if (!confirmed) throw new Error(`seller did not confirm within ${wait}s: ${lastError}`);
-  log('seller confirmed, sending the file and key');
-
-  let opened = null;
-  await waitFor(wait, async () => {
-    try {
-      opened = await rpc(t, 'OpenPurchasedDocument', { id: documentId });
-      return true;
-    } catch (err) {
-      lastError = err.message;
-      return false;
-    }
-  });
-  if (!opened) throw new Error(`could not open ${documentId}: ${lastError}`);
-  const plain = Buffer.from(opened.document.contentBase64, 'base64');
-  const sha256 = crypto.createHash('sha256').update(plain).digest('hex');
-  if (args.out) fs.writeFileSync(args.out, plain);
-  const result = {
-    documentId,
-    name: opened.document.name,
-    bytes: plain.length,
-    sha256,
-    matchesId: sha256 === documentId,
-    paidSats: Number(h.amountSats),
-    txid,
-    settlementId: h.settlementId,
-    refundLockHeight: h.refundLockHeight
-  };
+  if (!held) {
+    const now = await agent(t, 'GET', '').catch(() => ({}));
+    throw new Error(`not bought within ${wait}s; the agent keeps trying (status: ${JSON.stringify(now.wants || now).slice(0, 400)})`);
+  }
+  const result = { documentId, id: held.id, name: held.name, bytes: held.size, matchesId: held.id === documentId };
   if (args.json) return console.log(JSON.stringify(result, null, 2));
-  log(`opened ${result.name}  ${result.bytes} bytes  sha256 ${sha256}${result.matchesId ? '  (matches the id)' : ''}`);
-  log(`seller claims with: node scripts/documents.js claim ${h.settlementId} --instance <seller> (before block ${h.refundLockHeight})`);
+  log(`bought ${result.name}  ${result.bytes} bytes  stored as ${result.id}${result.matchesId ? '  (matches the id)' : ''}`);
 }
 
 async function main () {
@@ -299,7 +227,7 @@ async function main () {
       return out(r.offers, (offers) => {
         if (!offers.length) console.log('no offers');
         for (const o of offers) {
-          console.log(`${o.documentId}  ${o.name}  ${sats(o.purchasePriceSats)}  from ${o.peerAlias || o.peerAddress || o.peerPubkey}${o.htlc ? `  htlc ${o.htlc.settlementId}` : ''}`);
+          console.log(`${o.documentId}  ${o.name}  ${sats(o.purchasePriceSats)}  from ${o.peerAlias || o.peerAddress || o.peerPubkey}${o.exchange ? '  (exchange)' : ''}`);
         }
       });
     }
@@ -315,63 +243,16 @@ async function main () {
     }
     case 'buy':
       return buy(args, t);
-    case 'purchases': {
-      const r = await rpc(t, 'ListInventoryPurchases');
-      return out(r.purchases, (list) => {
-        if (!list.length) console.log('no purchases');
-        for (const p of list) {
-          console.log(`${p.settlementId}  ${p.status}  ${p.name || p.documentId}  ${sats(p.amountSats)}  lock ${p.refundLockHeight}${p.refundTxid ? `  refund ${p.refundTxid}` : `  funded ${p.fundedTxid}`}`);
+    case 'exchanges': {
+      const r = await rpc(t, 'ListDocumentExchanges');
+      return out({ exchanges: r.exchanges, claims: r.claims }, (x) => {
+        if (!x.exchanges.length && !x.claims.length) console.log('no exchanges');
+        for (const e of x.exchanges) console.log(`${e.exchangeId}  ${e.role}  ${e.status}  ${e.documentId || ''}  ${e.priceSats != null ? sats(e.priceSats) : ''}  peer ${e.peer}`);
+        for (const c of x.claims) {
+          const state = c.claimConfirmed ? 'claimed' : c.claimAbandoned ? 'abandoned' : c.claimTxid ? 'claim sent' : c.revealedAt ? 'revealed' : 'checking funding';
+          console.log(`${c.exchangeId}  ${state}  ${sats(c.amountSats)}  funded ${c.txid}:${c.vout}${c.claimTxid ? `  claim ${c.claimTxid}` : ''}${c.pending || c.claimError ? `  (${c.pending || c.claimError})` : ''}`);
         }
       });
-    }
-    case 'refund': {
-      if (!args.positional[0]) throw new Error('refund <settlementId>');
-      const r = await rpc(t, 'RefundInventoryHtlc', {
-        settlementId: args.positional[0],
-        ...(args.to ? { toAddress: args.to } : {}),
-        ...(args.fee != null ? { feeSats: Number(args.fee) } : {})
-      });
-      return out(r, (x) => console.log(`${x.message || 'refunded'} ${x.refundTxid || (x.purchase && x.purchase.refundTxid) || ''}${x.toAddress ? ` → ${x.toAddress}` : ''}`));
-    }
-    case 'open': {
-      if (!args.positional[0]) throw new Error('open <documentId>');
-      const r = await rpc(t, 'OpenPurchasedDocument', { id: args.positional[0], ...(args.preimage ? { preimageHex: args.preimage } : {}) });
-      const plain = Buffer.from(r.document.contentBase64, 'base64');
-      if (args.out) fs.writeFileSync(args.out, plain);
-      const sha256 = crypto.createHash('sha256').update(plain).digest('hex');
-      return out({ id: r.document.id, name: r.document.name, bytes: plain.length, sha256 },
-        (d) => console.log(`opened ${d.name}  ${d.bytes} bytes  sha256 ${d.sha256}${args.out ? `  → ${args.out}` : ''}`));
-    }
-    case 'settlement': {
-      if (!args.positional[0]) throw new Error('settlement <settlementId>');
-      const r = await rpc(t, 'GetInventoryHtlcSellerReveal', { settlementId: args.positional[0] });
-      const view = {
-        settlementId: r.settlementId,
-        documentId: r.documentId,
-        status: r.htlcStatus,
-        amountSats: r.amountSats,
-        paymentAddress: r.paymentAddress,
-        refundLockHeight: r.refundLockHeight,
-        fundedTxid: r.fundedTxid || null,
-        claimTxid: r.claimTxid || null
-      };
-      return out(view, (s) => console.log(`${s.settlementId}  ${s.status}  ${sats(s.amountSats)} → ${s.paymentAddress}\n  document ${s.documentId}\n  refund lock ${s.refundLockHeight}${s.fundedTxid ? `\n  funded ${s.fundedTxid}` : ''}${s.claimTxid ? `\n  claimed ${s.claimTxid}` : ''}`));
-    }
-    case 'confirm': {
-      if (!args.positional[0] || !args.txid) throw new Error('confirm <settlementId> --txid <txid>');
-      const r = await rpc(t, 'ConfirmInventoryHtlcPayment', { settlementId: args.positional[0], txid: args.txid });
-      return out(r, (x) => console.log(x.status === 'pending'
-        ? `${x.message} (${x.confirmations} of ${x.required}; the seller sends it on its own once confirmed)  ${x.documentId || ''}`
-        : `${x.message || 'confirmed; sending the file and key'}  ${x.documentId || ''}`));
-    }
-    case 'claim': {
-      if (!args.positional[0]) throw new Error('claim <settlementId>');
-      const r = await rpc(t, 'ClaimInventoryHtlcOnChain', {
-        settlementId: args.positional[0],
-        ...(args.to ? { toAddress: args.to } : {}),
-        ...(args.fee != null ? { feeSats: Number(args.fee) } : {})
-      });
-      return out(r, (x) => console.log(`claimed ${x.claimTxid || x.txid}${x.toAddress ? ` → ${x.toAddress}` : ''}`));
     }
     default:
       throw new Error(`unknown command ${args.command}`);

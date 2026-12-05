@@ -256,8 +256,7 @@ function resolveHubRuntimeSettings (opts = {}) {
   } catch (_) {
     if (keyBagEmpty(settings.key)) {
       try {
-        const { loadIdentityFromWalletFile } = require('@fabric/core/functions/fabricWalletIdentity');
-        const fromWallet = loadIdentityFromWalletFile({ password: env.FABRIC_PASSWORD });
+        const fromWallet = require('@fabric/core/types/key').loadIdentityFromWalletFile({ password: env.FABRIC_PASSWORD });
         if (fromWallet && fromWallet.xprv) {
           settings = {
             ...settings,

@@ -164,6 +164,9 @@ assets/downloads/**
 extension/vendor/
 extension/popup.bundle.js
 
+# Local-only catalogs. Not part of the repository.
+.local/
+
 # Local scratch / PR dumps (dominate npm pack if left unignored)
 .tmp-*
 .tmp-pr*/

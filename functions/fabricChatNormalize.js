@@ -37,6 +37,17 @@ function pinSanitizesCreated () {
   }
 }
 
-module.exports = pinSanitizesCreated()
-  ? base
-  : Object.assign({}, base, { normalizeP2pChatMessage });
+/** Identify retired key announcements by their root message type. */
+function isRetiredKeyReveal (content) {
+  if (typeof content !== 'string' || !content.trimStart().startsWith('{')) return false;
+  try {
+    return JSON.parse(content).type === 'HTLC_KEY_REVEAL';
+  } catch (_) {
+    return false;
+  }
+}
+
+module.exports = Object.assign({}, base, {
+  normalizeP2pChatMessage: pinSanitizesCreated() ? base.normalizeP2pChatMessage : normalizeP2pChatMessage,
+  isRetiredKeyReveal
+});

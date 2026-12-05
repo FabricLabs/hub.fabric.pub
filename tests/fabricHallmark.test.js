@@ -5,7 +5,7 @@ const {
   encodeFabricHallmarkFromState,
   HALLMARK_MAGIC_HEX,
   HALLMARK_PAYLOAD_LENGTH
-} = require('@fabric/core/functions/fabricHallmark');
+} = require('@fabric/core/types/hallmark');
 const {
   parseVerboseBlockForSidechainSignals,
   extractOpReturnPushHexCandidates

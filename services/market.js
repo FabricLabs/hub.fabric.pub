@@ -99,15 +99,19 @@ class MarketService extends Service {
         forwardPolicy: cfg.forwardPolicy || undefined,
         staleTipMs: cfg.staleTipMs,
         publish: (body) => this._publishChannelBody(body),
-        // Seller-fulfils: a committed HTLC whose payment hash is one of our
-        // published sealed blobs is fulfilled with that blob's key K_i.
-        preimageFor: (paymentHashHex) => this._preimageFor(paymentHashHex)
+        // Our balance on a counterparty's commitment pays a Hub wallet
+        // address we chose, never one the opener names.
+        payoutAddress: () => this._takeChannelPayout(),
+        // Seller-fulfils: a committed HTLC is fulfilled with the secret of the
+        // document exchange it pays (the Hub's `channels.preimageFor` hook).
+        preimageFor: (paymentHashHex, htlc) => this._preimageFor(paymentHashHex, htlc)
       });
       this.channels.on('htlcSettled', (ev) => {
         this.emit('channelHtlcSettled', ev);
         this._schedulePersist();
       });
       this.channels.on('htlcCommitted', (ev) => this.emit('channelHtlcCommitted', ev));
+      this._refillChannelPayout();
     } catch (e) {
       this.emit('warning', `[MARKET] channels unavailable: ${e.message}`);
       return null;
@@ -116,26 +120,55 @@ class MarketService extends Service {
   }
 
   /**
-   * Content key for a payment hash we can fulfil: our Peer's published sealed
-   * blobs first, then (optional) `settings.channels.preimageFor` hook.
+   * Preimage for a payment hash we can fulfil, from the optional
+   * `settings.channels.preimageFor` hook (the Hub answers with the secret of
+   * the document exchange the HTLC pays, once it covers the price). A sealed
+   * document's keys are never released against a static payment hash.
    * @param {string} paymentHashHex
-   * @returns {string|null} 32-byte key hex
+   * @param {Object} [htlc] the received HTLC (`amountSats`, …)
+   * @returns {string|null} 32-byte preimage hex
    * @private
    */
-  _preimageFor (paymentHashHex) {
-    const peer = this.hub && this.hub.agent;
-    if (peer && typeof peer.sealedBlobPreimageForPaymentHash === 'function') {
-      const hit = peer.sealedBlobPreimageForPaymentHash(paymentHashHex);
-      if (hit && hit.keyHex) return hit.keyHex;
-    }
+  _preimageFor (paymentHashHex, htlc) {
     const hook = this.settings.channels && this.settings.channels.preimageFor;
     if (typeof hook === 'function') {
-      try { return hook(paymentHashHex) || null; } catch (_) { return null; }
+      try { return hook(paymentHashHex, htlc) || null; } catch (_) { return null; }
     }
     return null;
   }
 
   /** @private gossip a signed channel body as CONTRACT_MESSAGE. */
+  /**
+   * Payout address for the next inbound channel: `settings.channels.payoutAddress`,
+   * else a fresh Hub wallet address fetched ahead of time (the book asks
+   * synchronously). Each one is used once; a new one is fetched after.
+   * @returns {string|null}
+   * @private
+   */
+  _takeChannelPayout () {
+    const cfg = (this.settings.channels && typeof this.settings.channels === 'object') ? this.settings.channels : {};
+    if (cfg.payoutAddress) return String(cfg.payoutAddress);
+    const address = this._channelPayout || null;
+    this._channelPayout = null;
+    this._refillChannelPayout();
+    return address;
+  }
+
+  /**
+   * fetch the next inbound-channel payout address from the Hub wallet
+   * @private
+   */
+  _refillChannelPayout () {
+    if (this._channelPayout || this._channelPayoutPending) return;
+    const bitcoin = this.hub && this.hub.bitcoin;
+    if (!bitcoin || typeof bitcoin.getUnusedAddress !== 'function') return;
+    this._channelPayoutPending = Promise.resolve()
+      .then(() => bitcoin.getUnusedAddress())
+      .then((address) => { if (address) this._channelPayout = String(address); })
+      .catch((e) => this.emit('warning', `[MARKET] channel payout address unavailable: ${e.message}`))
+      .finally(() => { this._channelPayoutPending = null; });
+  }
+
   _publishChannelBody (body) {
     const hub = this.hub;
     if (!hub || !hub.agent || typeof hub.agent.relayFrom !== 'function') return false;
@@ -351,6 +384,8 @@ class MarketService extends Service {
         return service.hub._verifyL1Payment(btc, txid, session.paymentAddress, session.amountSats);
       }
     });
+    // The Hub stores an assembled document as its own (`Hub#_storeBoughtDocument`).
+    agent.on('documentAssembled', (ev) => this.emit('documentAssembled', ev));
     for (const ev of ['sessionOpened', 'sessionConfirmed', 'sessionComplete', 'sessionFailed', 'fundingRequired']) {
       agent.on(ev, (session) => {
         this.emit(ev, session);
@@ -582,7 +617,10 @@ class MarketService extends Service {
   async start () {
     const n = this._loadPersisted();
     if (n) this.emit('debug', `[MARKET] restored telemetry for ${n} providers`);
-    if (this.channelsEnabled) this._loadPersistedChannels();
+    if (this.channelsEnabled) {
+      this._loadPersistedChannels();
+      this._refillChannelPayout();
+    }
     if (this.agentEnabled) {
       this._loadPersistedAgent();
       if (this.agent) await this.agent.start();

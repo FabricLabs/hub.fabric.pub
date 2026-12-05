@@ -32,6 +32,7 @@ const {
   defaultBitcoinRpcPort,
   presetById
 } = require('../functions/hubBitcoinSetup');
+const SetupSystemChecks = require('./SetupSystemChecks');
 const t = require('../locales/en');
 
 const copy = t.identity.onboarding;
@@ -44,6 +45,7 @@ const BITCOIN_NETWORKS = [
 ];
 
 const SETUP_STEPS = [
+  { key: 'checks', title: copy.steps.checks.title, description: copy.steps.checks.description },
   { key: 'intro', title: copy.steps.intro.title, description: copy.steps.intro.description },
   { key: 'node', title: copy.steps.node.title, description: copy.steps.node.description },
   { key: 'bitcoin', title: copy.steps.bitcoin.title, description: copy.steps.bitcoin.description }
@@ -63,7 +65,8 @@ class Onboarding extends React.Component {
     const network = props.bitcoinNetwork || preset.network || 'regtest';
     this.state = {
       open: true,
-      step: 'intro',
+      step: 'checks',
+      systemChecks: null,
       nodeName: props.nodeName || 'Hub',
       httpSharedMode: !!props.httpSharedMode,
       torEnable: !!props.torEnable,
@@ -211,9 +214,18 @@ class Onboarding extends React.Component {
     });
   }
 
+  systemChecksOk () {
+    const rows = this.state.systemChecks;
+    if (!Array.isArray(rows) || rows.length === 0) return false;
+    return rows.every((row) => !row.required || row.ok);
+  }
+
   goNext = () => {
     this.setState({ error: null });
-    if (this.state.step === 'intro') this.setState({ step: 'node' });
+    if (this.state.step === 'checks') {
+      if (!this.systemChecksOk()) return;
+      this.setState({ step: 'intro' });
+    } else if (this.state.step === 'intro') this.setState({ step: 'node' });
     else if (this.state.step === 'node') this.setState({ step: 'bitcoin' });
   };
 
@@ -221,6 +233,7 @@ class Onboarding extends React.Component {
     this.setState({ error: null });
     if (this.state.step === 'bitcoin') this.setState({ step: 'node' });
     else if (this.state.step === 'node') this.setState({ step: 'intro' });
+    else if (this.state.step === 'intro') this.setState({ step: 'checks' });
   };
 
   installNodeBinaries = async () => {
@@ -473,7 +486,7 @@ class Onboarding extends React.Component {
   renderIntro () {
     const c = copy.intro;
     return (
-      <Segment basic>
+      <Segment basic data-testid="hub-onboarding-intro">
         <Message info>
           <Message.Header>{c.title}</Message.Header>
           <p>{c.adminToken}</p>
@@ -1035,6 +1048,13 @@ class Onboarding extends React.Component {
               ))}
             </Step.Group>
           )}
+          {step === 'checks' && (
+            <Segment basic>
+              <SetupSystemChecks onChecks={(checks) => {
+                if (!this._unmounted) this.setState({ systemChecks: checks });
+              }} />
+            </Segment>
+          )}
           {step === 'intro' && this.renderIntro()}
           {step === 'node' && (
             <Segment basic>
@@ -1060,17 +1080,17 @@ class Onboarding extends React.Component {
           )}
         </Modal.Content>
         <Modal.Actions>
-          {step !== 'intro' && !applying && (
+          {step !== 'checks' && !applying && (
             <Button data-testid="hub-onboarding-back" onClick={this.goBack} disabled={busy}>
               {t.common.actions.back}
             </Button>
           )}
-          {(step === 'intro' || step === 'node') && (
+          {(step === 'checks' || step === 'intro' || step === 'node') && (
             <Button
               data-testid="hub-onboarding-next"
               primary
               onClick={this.goNext}
-              disabled={busy}
+              disabled={busy || (step === 'checks' && !this.systemChecksOk())}
             >
               {copy.next}
               <Icon name="arrow right" aria-hidden="true" />

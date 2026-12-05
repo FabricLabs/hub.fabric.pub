@@ -2,15 +2,17 @@
 
 const React = require('react');
 const { Link } = require('react-router-dom');
-const { Button, Form, Header, Icon, Input, Label, Message, Segment, Table } = require('semantic-ui-react');
+const { Button, Form, Header, Icon, Input, Label, Message, Segment } = require('semantic-ui-react');
 const {
   createLightningInvoice,
   decodeLightningInvoice,
   fetchLightningChannels,
   fetchLightningStatus,
+  fetchBitcoinStatus,
   loadUpstreamSettings,
   payLightningInvoice
 } = require('../functions/bitcoinClient');
+const LightningNodePanel = require('./LightningNodePanel');
 const t = require('../locales/en');
 
 const c = t.bitcoin.lightning;
@@ -23,6 +25,8 @@ class LightningHome extends React.Component {
       upstream: loadUpstreamSettings(),
       status: {},
       channels: [],
+      outputs: [],
+      network: '',
       invoiceAmountSats: '',
       invoiceMemo: '',
       invoiceInput: '',
@@ -36,12 +40,15 @@ class LightningHome extends React.Component {
 
   async refresh () {
     this.setState({ loading: true });
-    const [status, channels] = await Promise.all([
+    const [status, channels, bitcoinStatus] = await Promise.all([
       fetchLightningStatus(this.state.upstream).catch(() => ({})),
-      fetchLightningChannels(this.state.upstream).catch(() => [])
+      fetchLightningChannels(this.state.upstream).catch(() => []),
+      fetchBitcoinStatus(this.state.upstream).catch(() => ({}))
     ]);
     const channelList = Array.isArray(channels) ? channels : (channels && Array.isArray(channels.channels) ? channels.channels : []);
-    this.setState({ loading: false, status: status || {}, channels: channelList });
+    const outputs = channels && Array.isArray(channels.outputs) ? channels.outputs : [];
+    const network = bitcoinStatus && bitcoinStatus.network ? String(bitcoinStatus.network).toLowerCase() : '';
+    this.setState({ loading: false, status: status || {}, channels: channelList, outputs, network });
   }
 
   async createInvoice () {
@@ -115,31 +122,15 @@ class LightningHome extends React.Component {
             {s.node && s.node.alias ? <span style={{ color: '#666' }}>{s.node.alias}</span> : null}
           </div>
         </Segment>
-        <Segment>
-          <Header as="h3">{c.channels}</Header>
-          {this.state.channels.length === 0 ? (
-            <p style={{ color: '#666' }}>{c.noChannels}</p>
-          ) : (
-            <Table compact="very" celled>
-              <Table.Header>
-                <Table.Row>
-                  <Table.HeaderCell>{c.peer}</Table.HeaderCell>
-                  <Table.HeaderCell>{c.state}</Table.HeaderCell>
-                  <Table.HeaderCell>{c.capacity}</Table.HeaderCell>
-                </Table.Row>
-              </Table.Header>
-              <Table.Body>
-                {this.state.channels.map((ch, i) => (
-                  <Table.Row key={`${ch.short_channel_id || ch.id || i}`}>
-                    <Table.Cell><code>{String(ch.peer_id || ch.destination || t.common.none).slice(0, 24)}</code></Table.Cell>
-                    <Table.Cell>{ch.state || ch.status || t.common.none}</Table.Cell>
-                    <Table.Cell>{ch.capacity != null ? String(ch.capacity) : t.common.none}</Table.Cell>
-                  </Table.Row>
-                ))}
-              </Table.Body>
-            </Table>
-          )}
-        </Segment>
+        <LightningNodePanel
+          upstream={this.state.upstream}
+          lightningStatus={s}
+          lightningChannels={this.state.channels}
+          lightningOutputs={this.state.outputs}
+          network={this.state.network}
+          navigate={this.props && this.props.navigate}
+          onRefresh={() => this.refresh()}
+        />
         <Segment>
           <Header as="h3">{c.invoicesTitle}</Header>
           <Form>

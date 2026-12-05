@@ -94,6 +94,7 @@ const {
   getManagedBinariesStatus,
   installManagedBinaries
 } = require('../functions/hubManagedBinaries');
+const { collectHubSystemChecks } = require('../functions/hubSystemChecks');
 const { checkManagedBinariesRemote } = require('../functions/hubManagedBinariesRemoteCheck');
 const {
   isManagedBitcoinSpawnEarlyExit,
@@ -210,12 +211,19 @@ const PEER_HOST_LOOKUP_TTL_MS = 5 * 60 * 1000;
 const FABRIC_PEERING_OFFER_INTERVAL_MS = Number(process.env.FABRIC_PEERING_OFFER_INTERVAL_MS || 30000);
 /** Document ids are content hashes or actor ids: no dots or separators. */
 const SAFE_DOCUMENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
-const INVENTORY_HTLC_MAX_SETTLEMENTS = 2000;
-const INVENTORY_HTLC_MAX_PER_REQUESTER = 512;
-const INVENTORY_HTLC_CLAIM_INTERVAL_MS = 60 * 1000;
-const INVENTORY_HTLC_CLAIM_ATTEMPTS = 20;
+/** Chain-state refreshes after which the exchange listings are brought in step with the catalog. */
+const DOCUMENT_LISTING_REASONS = new Set(['publish-document', 'set-document-price', 'edit-document', 'document-market-republish', 'tombstone', 'bitcoin-prune-inventory']);
+/** Seller claims of document-exchange HTLCs, by exchange id (keeps each claim's secret). */
+const DOCUMENT_EXCHANGE_CLAIMS_PATH = 'bitcoin/exchange-claims.json';
+/** Unfinished document exchanges (`Peer#exportDocumentExchanges`; sensitive). */
+const DOCUMENT_EXCHANGES_PATH = 'fabric/document-exchanges.json';
+/** Blocks past the tip this Hub quotes as an exchange HTLC's refund height. */
+const DOCUMENT_EXCHANGE_REFUND_BLOCKS = 144;
+const DOCUMENT_EXCHANGE_CLAIM_INTERVAL_MS = 60 * 1000;
 // An unconfirmed claim this close to the refund lock is replaced with a higher fee, once a block.
-const INVENTORY_HTLC_CLAIM_BUMP_BLOCKS = 12;
+const DOCUMENT_EXCHANGE_CLAIM_BUMP_BLOCKS = 12;
+/** Settled or abandoned claims are kept this long for the ledger, then dropped. */
+const DOCUMENT_EXCHANGE_CLAIM_KEEP_MS = 30 * 24 * 3600 * 1000;
 const PURCHASE_INVOICE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const PURCHASE_INVOICE_MAX = 5000;
 const PURCHASE_INVOICE_PER_MINUTE = 60;
@@ -223,11 +231,6 @@ const PURCHASE_INVOICE_UNPAID_MS = 60 * 60 * 1000;
 const INCOMING_FILE_WINDOW_MS = 60 * 60 * 1000;
 const INCOMING_FILE_BYTES_PER_HOST = 64 * 1024 * 1024;
 const INCOMING_FILE_BYTES_TOTAL = 256 * 1024 * 1024;
-const INVENTORY_HTLC_TTL_MS = 48 * 3600 * 1000;
-/** Blocks a seller needs before the refund lock to get its claim confirmed; no delivery inside them. */
-const INVENTORY_HTLC_CLAIM_MARGIN_BLOCKS = 6;
-/** A buyer pays a quote only while this many blocks remain before its refund lock. */
-const INVENTORY_HTLC_MIN_PAY_BLOCKS = 2 * INVENTORY_HTLC_CLAIM_MARGIN_BLOCKS;
 /** Most blocks walked back to find a mined payment on a node without txindex (the longest HTLC lock). */
 const L1_TX_BLOCK_SEARCH_MAX = 10000;
 /** Max Fabric hops for relayed P2P_FILE_SEND chunks (per chunk, decremented each forward). */
@@ -238,10 +241,11 @@ const WEBRTC_RELAY_MAX_HOPS = Number(process.env.FABRIC_WEBRTC_RELAY_MAX_HOPS ||
 const WEBRTC_RELAY_MAX_PER_SEC = Number(process.env.FABRIC_WEBRTC_RELAY_MAX_PER_SEC || 48);
 const WORK_QUEUE_STRATEGIES = new Set(['highest_value_first', 'fifo', 'oldest_high_value_first']);
 const Htlc = require('@fabric/core/types/htlc');
+const Document = require('@fabric/core/types/document');
 const { TAPROOT_INTERNAL_NUMS, networkForFabricName } = require('@fabric/core/types/policy');
 const txContractLabels = require('../functions/txContractLabels');
 const psbtFabric = require('../functions/psbtFabric');
-const contractProposalExchange = require('../functions/contractProposalExchange');
+const contractProposalExchange = require('@fabric/core/types/contract').proposal;
 const { runExecutionProgram, executionProgramDigest } = require('../functions/fabricExecutionMachine');
 const { computeExecutionRunCommitmentHex, buildExecutionRunOutput } = require('../functions/executionRunCommitment');
 const { gateExecutionRegistryCreate } = require('../functions/executionRegistryGate');
@@ -259,21 +263,22 @@ const {
   isDocumentInventoryResponseType,
   firstClassInventoryWireType
 } = require('../functions/fabricDocumentOfferEnvelope');
-const publishedDocumentEnvelope = require('../functions/publishedDocumentEnvelope');
-const documentPaymentHash = require('../functions/documentPaymentHash');
-const sidechainState = require('../functions/sidechainState');
+const publishedDocumentEnvelope = require('@fabric/core/types/document').publishEnvelope;
+const documentPaymentHash = require('@fabric/core/types/document').resolveContentHash;
+const hubSealedDocument = require('../functions/hubSealedDocument');
+const sidechainState = require('@fabric/core/types/chain').sidechain;
 const trackedApplicationContracts = require('../functions/trackedApplicationContracts');
-const contractStatechains = require('../functions/contractStatechains');
+const contractStatechains = require('@fabric/core/types/contract').sidechain;
 const contractMessageQueue = require('../functions/contractMessageQueue');
-const beaconNetworkGuard = require('@fabric/core/functions/beaconNetworkGuard');
-const beaconFederationSigning = require('@fabric/core/functions/beaconFederationSigning');
+const beaconNetworkGuard = require('@fabric/core/types/beacon').networkGuard;
+const beaconFederationSigning = require('@fabric/core/types/beacon');
 let beaconContractDefinition = null;
 try {
-  beaconContractDefinition = require('@fabric/core/functions/beaconContractDefinition');
+  beaconContractDefinition = require('@fabric/core/types/beacon');
 } catch (_) {
   beaconContractDefinition = null;
 }
-const { normalizeP2pChatMessage, chatActorIdOf } = require('../functions/fabricChatNormalize');
+const { normalizeP2pChatMessage, chatActorIdOf, isRetiredKeyReveal } = require('../functions/fabricChatNormalize');
 const {
   buildInnerWireBuffer,
   wrapPeerP2pRelay
@@ -895,7 +900,6 @@ class Hub extends Service {
     this._stopPromise = null;
     /** Inventory L1 HTLC settlement state (seller-side). */
     /** @type {Map<string, Object>} */
-    this._inventoryHtlcById = new Map();
     /** Taproot crowdfunding campaigns (persisted under bitcoin/crowdfunding.json). */
     /** @type {Map<string, Object>} */
     this._crowdfundingCampaigns = new Map();
@@ -925,7 +929,7 @@ class Hub extends Service {
     // `settings.state` template. Otherwise `getSetupStatus()` runs before `start()` merges disk (`needsSetup` stays
     // true on early GET /settings / desktop reload). Passing `state: null` forces filesystem reads.
     this.setup = new SetupService({ fs: this.fs, key: this._fabricKey, state: null });
-    /** Sidechain document + logical clock; see @fabric/core/functions/sidechainState */
+    /** Sidechain document + logical clock; see Chain.sidechain (`@fabric/core/types/chain`) */
     this._sidechainState = sidechainState.loadState(this.fs);
     /** Serialize patch submits + reorg rewind (linearize statechain mutations). */
     this._sidechainSerialize = sidechainState.createSerializeQueue();
@@ -1619,7 +1623,7 @@ class Hub extends Service {
   }
 
   /**
-   * Local document rows for {@link INVENTORY_RESPONSE} / Fabric resync (no HTLC enrichment):
+   * Local document rows for {@link INVENTORY_RESPONSE} / Fabric resync (priced rows carry their exchange listing):
    * published documents whose blob this Hub holds.
    * @returns {object[]}
    */
@@ -1643,7 +1647,13 @@ class Hub extends Service {
       const bitcoinBlockHash = (c && c.bitcoinBlockHash) || meta.bitcoinBlockHash;
       const bitcoinTxid = (c && c.bitcoinTxid) || meta.bitcoinTxid;
       const contract = this.documentContracts ? this.documentContracts.contractFor(id) : null;
+      // A document is fetched through a document exchange: its row carries the
+      // exchange listing (blob count, per-blob rate, `sealed`, `exchange`).
+      // A free document lists at rate 0 when it is listed; a priced one must be.
+      const listing = this._documentExchangeListing(id);
+      if (purchasePriceSats && !listing) return null;
       return {
+        ...(listing || {}),
         id,
         sha256: meta.sha256 || id,
         name: meta.name,
@@ -1969,9 +1979,9 @@ class Hub extends Service {
   }
 
   /**
-   * Why a priced document sale can't start here, or null when it can. The
-   * current sale reveals a static content key as the HTLC preimage, so it never
-   * runs on mainnet; claims, refunds and opening bought documents stay open.
+   * Why a priced document sale can't start here, or null when it can. Priced
+   * documents sell through document exchanges, which stay off mainnet until
+   * they have been reviewed there; claims of exchanges already funded go on.
    * @returns {string|null}
    */
   _documentSalesRefusal () {
@@ -2210,9 +2220,9 @@ class Hub extends Service {
           break;
         }
       }
-      // A sold document's key ends up in the seller's claim witness, so its
-      // ciphertext is as good as plaintext: only the operator gets it here.
-      const sealedCopy = documentContentKey.isSealedDocument(parsed) || !!parsed.htlcFileV1;
+      // A sealed copy is sold through document exchanges; its ciphertext is
+      // the operator's alone (buyers get it re-keyed inside an exchange).
+      const sealedCopy = documentContentKey.isSealedDocument(parsed);
       if (sealedCopy && parsed.contentBase64 && !(opts && opts.admin)) {
         delete parsed.contentBase64;
         parsed.contentWithheld = true;
@@ -2446,6 +2456,11 @@ class Hub extends Service {
 
   _refreshChainState (reason = 'update') {
     this._ensureResourceCollections();
+    if (DOCUMENT_LISTING_REASONS.has(reason) && this._documentExchangesStarted) {
+      try { this._syncDocumentExchangeListings(); } catch (err) {
+        console.warn('[HUB:EXCHANGE] listing sync:', err && err.message ? err.message : err);
+      }
+    }
     this._state.content.collections.chain = this._state.content.collections.chain || {};
 
     const roots = this._computeMerkleRoots();
@@ -6459,16 +6474,8 @@ class Hub extends Service {
       // Without txindex a mined tx that isn't ours is found only by naming its block.
       try {
         const tip = Number(await bitcoin._makeRPCRequest('getblockcount', []));
-        const floor = Math.max(fromHeight, tip - L1_TX_BLOCK_SEARCH_MAX);
-        for (let h = tip; h >= floor; h--) {
-          const hash = await bitcoin._makeRPCRequest('getblockhash', [h]);
-          const block = await bitcoin._makeRPCRequest('getblock', [hash, 1]);
-          if (block && Array.isArray(block.tx) && block.tx.includes(id)) {
-            const tx = await bitcoin._makeRPCRequest('getrawtransaction', [id, true, hash]);
-            if (tx && Array.isArray(tx.vout)) return tx;
-            break;
-          }
-        }
+        const tx = await this._findL1TxInRecentBlocks(bitcoin, id, tip, fromHeight);
+        if (tx) return tx;
       } catch (_) {}
     }
     let walletTx = null;
@@ -6487,6 +6494,21 @@ class Hub extends Service {
     if (!decoded || !Array.isArray(decoded.vout)) return null;
     decoded.confirmations = Number(walletTx.confirmations != null ? walletTx.confirmations : 0);
     return decoded;
+  }
+
+  /** Look up a confirmed transaction by block hash when txindex is unavailable. */
+  async _findL1TxInRecentBlocks (bitcoin, txid, tip, fromHeight = 0) {
+    if (!Number.isSafeInteger(tip) || tip < 0) return null;
+    const floor = Math.max(fromHeight, tip - L1_TX_BLOCK_SEARCH_MAX);
+    for (let h = tip; h >= floor; h--) {
+      const hash = await bitcoin._makeRPCRequest('getblockhash', [h]);
+      const block = await bitcoin._makeRPCRequest('getblock', [hash, 1]);
+      if (block && Array.isArray(block.tx) && block.tx.includes(txid)) {
+        const tx = await bitcoin._makeRPCRequest('getrawtransaction', [txid, true, hash]);
+        return tx && Array.isArray(tx.vout) ? tx : null;
+      }
+    }
+    return null;
   }
 
   /**
@@ -6637,22 +6659,13 @@ class Hub extends Service {
     } catch (_) {}
 
     try {
-      for (const s of this._inventoryHtlcById.values()) {
-        if (s && s.fundedTxid) {
-          add(s.fundedTxid, 'inventory_htlc', {
-            documentId: s.documentId,
-            settlementId: s.settlementId,
-            phase: 'fund',
-            amountSats: Number.isFinite(Number(s.amountSats)) ? Math.round(Number(s.amountSats)) : undefined
-          });
+      for (const c of this._documentExchangeClaims().values()) {
+        const amountSats = Number.isFinite(Number(c.amountSats)) ? Math.round(Number(c.amountSats)) : undefined;
+        if (c && c.txid && c.revealedAt) {
+          add(c.txid, 'inventory_htlc', { exchangeId: c.exchangeId, phase: 'fund', amountSats });
         }
-        if (s && s.claimTxid) {
-          add(s.claimTxid, 'inventory_htlc_claim', {
-            documentId: s.documentId,
-            settlementId: s.settlementId,
-            phase: 'seller_claim',
-            amountSats: Number.isFinite(Number(s.amountSats)) ? Math.round(Number(s.amountSats)) : undefined
-          });
+        if (c && c.claimTxid) {
+          add(c.claimTxid, 'inventory_htlc_claim', { exchangeId: c.exchangeId, phase: 'seller_claim', amountSats });
         }
       }
     } catch (_) {}
@@ -6798,28 +6811,6 @@ class Hub extends Service {
   }
 
   /**
-   * Seller settlements survive restarts: a funded HTLC the seller has not claimed
-   * yet is money it loses to the buyer's refund path once forgotten.
-   * @private
-   */
-  _loadInventoryHtlcSettlements () {
-    if (this._inventoryHtlcLoaded) return;
-    this._inventoryHtlcLoaded = true;
-    try {
-      if (!this.fs || typeof this.fs.readFile !== 'function') return;
-      const raw = this.fs.readFile('bitcoin/inventory-htlc.json');
-      if (!raw) return;
-      const j = JSON.parse(raw);
-      const saved = j && j.settlements && typeof j.settlements === 'object' ? j.settlements : {};
-      for (const [k, v] of Object.entries(saved)) {
-        if (v && typeof v === 'object' && !this._inventoryHtlcById.has(k)) this._inventoryHtlcById.set(k, v);
-      }
-    } catch (_) {
-      /* missing or invalid file */
-    }
-  }
-
-  /**
    * Direct-purchase invoices by invoice id, loaded once from `bitcoin/purchase-invoices.json`.
    * @private
    * @returns {Object<string, object>}
@@ -6917,78 +6908,6 @@ class Hub extends Service {
     return null;
   }
 
-  /** @private */
-  _persistInventoryHtlcSettlements () {
-    try {
-      if (!this.fs || typeof this.fs.publish !== 'function') return;
-      const settlements = Object.fromEntries(this._inventoryHtlcById);
-      this.fs.publish('bitcoin/inventory-htlc.json', { settlements, updatedAt: Date.now() });
-    } catch (e) {
-      console.warn('[HUB] bitcoin/inventory-htlc.json persist failed:', e && e.message ? e.message : e);
-    }
-  }
-
-  /**
-   * Funded and not yet claimed for good: no claim, or one the Hub still follows to a confirmation.
-   * @private
-   */
-  _inventoryHtlcUnclaimed (v) {
-    if (!v || !v.fundedTxid) return false;
-    if (!v.claimTxid) return true;
-    return !!(v.claimToWallet && v.claimTxHex && !v.claimConfirmed && !v.claimAbandoned);
-  }
-
-  _pruneInventoryHtlcSettlements () {
-    this._loadInventoryHtlcSettlements();
-    const now = Date.now();
-    for (const [k, v] of this._inventoryHtlcById) {
-      if (this._inventoryHtlcUnclaimed(v)) continue;
-      if (!v || now - (v.createdAt || 0) > INVENTORY_HTLC_TTL_MS) this._inventoryHtlcById.delete(k);
-    }
-    // Evict unpaid quotes from whoever holds the most, so one peer asking over and
-    // over only pushes out its own quotes, never a quiet buyer's. Sales already
-    // claimed go only after every unpaid quote, oldest first.
-    const open = new Map();
-    const sold = [];
-    for (const [key, v] of this._inventoryHtlcById) {
-      if (this._inventoryHtlcUnclaimed(v)) continue;
-      const entry = { key, t: (v && v.createdAt) || 0 };
-      if (v && v.fundedTxid) {
-        sold.push(entry);
-        continue;
-      }
-      const who = this._inventoryHtlcRequesterKey(v);
-      if (!open.has(who)) open.set(who, []);
-      open.get(who).push(entry);
-    }
-    for (const list of open.values()) list.sort((a, b) => a.t - b.t);
-    sold.sort((a, b) => a.t - b.t);
-    const evict = (list) => this._inventoryHtlcById.delete(list.shift().key);
-    for (const list of open.values()) {
-      while (list.length > INVENTORY_HTLC_MAX_PER_REQUESTER) evict(list);
-    }
-    while (this._inventoryHtlcById.size > INVENTORY_HTLC_MAX_SETTLEMENTS) {
-      let most = null;
-      for (const list of open.values()) {
-        if (list.length && (!most || list.length > most.length)) most = list;
-      }
-      if (most) evict(most);
-      else if (sold.length) evict(sold);
-      else break;
-    }
-  }
-
-  /**
-   * Who asked for a quote: the peer id its own session authenticated, else the
-   * connection it came through (a relayed request's claimed id proves nothing).
-   * @private
-   */
-  _inventoryHtlcRequesterKey (v) {
-    if (v && v.requesterConnection && v.requesterFabricId) return `id:${v.requesterFabricId}`;
-    if (v && v.relayReturnHop) return `via:${v.relayReturnHop}`;
-    return `conn:${(v && v.requesterConnection) || '?'}`;
-  }
-
   _sellerHtlcPubkeyCompressed () {
     const k = this.agent && this.agent.key;
     if (!k || !k.public || typeof k.public.encodeCompressed !== 'function') return null;
@@ -7000,80 +6919,31 @@ class Hub extends Service {
   }
 
   /**
-   * Send document bytes to a connected peer (P2P_FILE_SEND chunks).
-   * @param {string} address - Peer connection key (host:port) — immediate next hop.
-   * @param {string|Object} docOrId - Document id or in-memory `{ id, contentBase64, ... }`.
-   * @param {Object|null} [fileRelayMeta] - When set, each chunk includes `deliveryFabricId` / `fileRelayTtl` so intermediaries can forward (HTLC phase 2 over a relay).
-   * @returns {Promise<{status: string, document: (Object|undefined), message: (string|undefined)}>}
-   */
-  /**
-   * Seal a document for priced publish: ciphertext-at-rest + hub-only content key K.
+   * Seal a document for a priced listing: every blob under its own random key
+   * (`functions/hubSealedDocument`). The public file keeps only ciphertext;
+   * the keys go to the private `documents/<id>.sealed`. Already sealed: the
+   * seller's {@link Document} is rebuilt from both.
    * @param {string} documentId
    * @param {object} parsed - documents/{id}.json body
-   * @returns {Promise<{ parsed: object, key: Buffer }>}
+   * @returns {Promise<{ parsed: object, doc: Object }>} `doc` is the core sealed Document
    */
   async _sealDocumentForPricedPublish (documentId, parsed) {
     if (documentContentKey.isSealedDocument(parsed)) {
-      const key = documentContentKey.readContentKey(this.fs, documentId);
-      if (!key) throw new Error('sealed document missing content key on hub');
-      return { parsed, key };
+      const keys = hubSealedDocument.readKeys(this.fs, documentId);
+      if (!keys) throw new Error('sealed document has no keys on this hub (sealed under the retired content-key sale; publish it again from plaintext)');
+      return { parsed, doc: hubSealedDocument.documentFromStore(parsed, keys) };
     }
     if (!parsed || !parsed.contentBase64) throw new Error('document content not available to seal');
     const plain = Buffer.from(String(parsed.contentBase64), 'base64');
     const sizeErr = this._validateDocumentSize(plain);
     if (sizeErr) throw new Error(sizeErr.message || 'document too large to seal');
-    const Document = require('@fabric/core/types/document');
-    const { createBlobBatch, CONVERGENT_SCHEME } = require('@fabric/core/functions/documentSealedExchange');
-    const doc = Document.seal(plain, { documentId });
-    const blobs = [];
-    let ciphertext = Buffer.alloc(0);
-    for (const leaf of doc.blobs) {
-      const bytes = doc.bytesFor(leaf.index);
-      ciphertext = Buffer.concat([ciphertext, bytes]);
-      blobs.push({
-        index: leaf.index,
-        blobHashHex: leaf.blobHashHex,
-        keyHashHex: leaf.paymentHashHex,
-        iv: leaf.iv,
-        ciphertextBase64: bytes.toString('base64')
-      });
-    }
-    const { batch, secretHex } = createBlobBatch({
-      documentId,
-      merkleRootHex: doc.merkleRootHex,
-      blobs: doc.blobs.map((leaf) => ({
-        blobIndex: leaf.index,
-        blobHashHex: leaf.blobHashHex,
-        keyHex: doc.keyFor(leaf.index)
-      }))
-    });
-    const secret = Buffer.from(secretHex, 'hex');
-    await documentContentKey.writeContentKey(this.fs, documentId, secret);
-    await this.fs.publish(`documents/${documentId}.batches`, {
-      type: 'DocumentBlobBatch',
-      documentId: String(documentId),
-      batches: [batch]
-    });
-    const next = {
-      ...parsed,
-      contentBase64: ciphertext.toString('base64'),
-      size: plain.length,
-      encryption: {
-        scheme: CONVERGENT_SCHEME,
-        perBlob: true,
-        merkleRootHex: doc.merkleRootHex,
-        blobTotal: doc.blobs.length
-      },
-      parts: blobs.map((b) => ({
-        index: b.index,
-        blobHashHex: b.blobHashHex,
-        keyHashHex: b.keyHashHex,
-        iv: b.iv,
-        size: Buffer.from(b.ciphertextBase64, 'base64').length
-      })),
-      sealedAt: new Date().toISOString()
-    };
-    await this.fs.publish(`documents/${documentId}.json`, next);
+    const { doc, stored, keys } = hubSealedDocument.sealForSale(plain, { documentId });
+    await hubSealedDocument.writeKeys(this.fs, documentId, keys);
+    const next = { ...parsed, ...stored, sealedAt: new Date().toISOString() };
+    const result = await this.fs.publish(`documents/${documentId}.json`, next);
+    if (result === false || result?.ok === false) throw new Error('could not store sealed document');
+    const listing = this._state.content?.collections?.documents?.[documentId];
+    if (listing && this._unsealableDocumentListings) this._unsealableDocumentListings.delete(listing);
     if (this._state.documents && this._state.documents[documentId]) {
       this._state.documents[documentId] = {
         ...this._state.documents[documentId],
@@ -7082,7 +6952,701 @@ class Hub extends Service {
         sealedAt: next.sealedAt
       };
     }
-    return { parsed: next, key: secret };
+    return { parsed: next, doc };
+  }
+
+  /**
+   * Plaintext of a sealed document this Hub sells (its own keys).
+   * @param {string} documentId
+   * @param {Object} parsed - documents/{id}.json body
+   * @returns {Buffer}
+   * @private
+   */
+  _openSealedDocument (documentId, parsed) {
+    const keys = hubSealedDocument.readKeys(this.fs, documentId);
+    if (!keys) throw new Error('sealed document has no keys on this hub');
+    return hubSealedDocument.openSealed(parsed, keys);
+  }
+
+  /**
+   * Keep the agent Peer's exchange listings in step with the published
+   * catalog: every published, priced, sealed document this Hub holds keys for
+   * is listed at its per-blob rate (`Peer#publishSealedDocument`), and each
+   * published free document (within `documents.freeExchange` bounds) at rate
+   * 0; a listing no longer published, or whose relist failed, is withdrawn.
+   * Only changed rows are rebuilt.
+   * @returns {{ listed: string[], withdrawn: string[] }}
+   * @private
+   */
+  _syncDocumentExchangeListings () {
+    const out = { listed: [], withdrawn: [] };
+    const agent = this.agent;
+    if (!agent || typeof agent.publishSealedDocument !== 'function') return out;
+    const content = (agent._state && agent._state.content) || {};
+    const listed = content.documentSealedBlobs || {};
+    const rates = content.documentRates || {};
+    const coll = (this._state.content && this._state.content.collections && this._state.content.collections.documents) || {};
+    const sales = this._documentSalesRefusal() == null;
+    const wanted = new Set();
+    // Free published documents are listed too, at rate 0, so buyers fetch
+    // free and priced documents through the same exchange (core
+    // `Peer#_listFreeDocumentForExchange`). Bounded: each listing keeps a
+    // sealed copy in memory.
+    const freeSettings = (this.settings.documents && this.settings.documents.freeExchange) || {};
+    const freeEnabled = freeSettings.enable !== false;
+    const freeMaxBytes = Number(freeSettings.maxBytes) > 0 ? Number(freeSettings.maxBytes) : 8 * 1024 * 1024;
+    const freeMaxListings = Number(freeSettings.maxListings) > 0 ? Number(freeSettings.maxListings) : 256;
+    let freeListed = 0;
+    // A published document that cannot be listed (not sealed per blob) is
+    // skipped until it changes, instead of being re-read on every pass.
+    const unsealable = this._unsealableDocumentListings ||= new WeakSet();
+    for (const [id, meta] of Object.entries(coll)) {
+      if (!meta || !meta.published) continue;
+      const price = Number(meta.purchasePriceSats) || 0;
+      if (price <= 0) {
+        if (!freeEnabled || freeListed >= freeMaxListings) continue;
+        if (listed[id] && Number(rates[id] || 0) === 0) {
+          wanted.add(id);
+          freeListed++;
+          continue;
+        }
+        const parsed = this._readDocumentFile(id);
+        if (!parsed || !parsed.contentBase64 || documentContentKey.isSealedDocument(parsed)) continue;
+        const body = Buffer.from(String(parsed.contentBase64), 'base64');
+        if (!body.length || body.length > freeMaxBytes) continue;
+        try {
+          const r = agent.publishSealedDocument(Document.seal(body), { rateSats: 0, documentId: id });
+          if (r && r.ok) {
+            wanted.add(id);
+            freeListed++;
+            out.listed.push(id);
+          } else {
+            console.warn('[HUB:EXCHANGE] could not list free', id, r && r.error);
+          }
+        } catch (err) {
+          console.warn('[HUB:EXCHANGE] could not list free', id, err && err.message ? err.message : err);
+        }
+        continue;
+      }
+      if (!sales || unsealable.has(meta)) continue;
+      const held = listed[id] && listed[id].record;
+      if (held && Number(rates[id]) === hubSealedDocument.rateSatsPerBlob(price, held.blobTotal)) {
+        if (hubSealedDocument.readKeys(this.fs, id)) wanted.add(id);
+        continue;
+      }
+      const parsed = this._readDocumentFile(id);
+      if (!parsed) continue;
+      if (!documentContentKey.isSealedDocument(parsed) || !parsed.encryption.perBlob) {
+        unsealable.add(meta);
+        continue;
+      }
+      const keys = hubSealedDocument.readKeys(this.fs, id);
+      if (!keys) continue;
+      const rateSats = hubSealedDocument.rateSatsPerBlob(price, parsed.encryption.blobTotal);
+      try {
+        const doc = hubSealedDocument.documentFromStore(parsed, keys);
+        const r = agent.publishSealedDocument(doc, { rateSats, documentId: id });
+        if (r && r.ok) {
+          wanted.add(id);
+          out.listed.push(id);
+        } else console.warn('[HUB:EXCHANGE] could not list', id, r && r.error);
+      } catch (err) {
+        console.warn('[HUB:EXCHANGE] could not list', id, err && err.message ? err.message : err);
+      }
+    }
+    for (const id of Object.keys(listed)) {
+      if (wanted.has(id)) continue;
+      if (typeof agent.withdrawSealedDocument === 'function' && agent.withdrawSealedDocument(id)) out.withdrawn.push(id);
+    }
+    return out;
+  }
+
+  /**
+   * Inventory fields of a document this Hub lists for exchange: the listing's
+   * blob count and per-blob rate, `sealed`, and `exchange` (core
+   * `Document#inventoryItem`), so buyers open a document exchange for it.
+   * @param {string} documentId
+   * @returns {Object|null}
+   * @private
+   */
+  _documentExchangeListing (documentId) {
+    const content = (this.agent && this.agent._state && this.agent._state.content) || {};
+    const row = content.documentSealedBlobs && content.documentSealedBlobs[documentId];
+    if (!row || !row.record) return null;
+    const rate = content.documentRates && content.documentRates[documentId];
+    try {
+      return Document.fromRecord(row.record).inventoryItem({ rateSats: rate, documentId });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /** @private HTLC network name for this Hub's chain. */
+  _documentExchangeNetwork () {
+    const bitcoin = this._getBitcoinService();
+    return (bitcoin && bitcoin.network) || (this.settings.bitcoin && this.settings.bitcoin.network) || 'regtest';
+  }
+
+  /**
+   * The refund height this Hub quotes in exchange terms: the tip plus
+   * {@link DOCUMENT_EXCHANGE_REFUND_BLOCKS}, kept current on each block.
+   * @param {number} height chain tip
+   * @private
+   */
+  _refreshDocumentExchangeLocktime (height) {
+    const tip = Math.floor(Number(height));
+    if (!this.agent || !this.agent.settings || !Number.isSafeInteger(tip) || tip <= 0) return;
+    const blocks = Math.max(DOCUMENT_EXCHANGE_REFUND_BLOCKS, Htlc.minimumLockBlocks() + Htlc.CLAIM_SAFETY_BLOCKS);
+    this.agent.settings.inventoryHtlcLocktimeHeight = tip + blocks;
+  }
+
+  /**
+   * Wire the agent Peer's document exchanges: restore saved ones, list the
+   * priced catalog, and answer funded notices. Once per process.
+   * @private
+   */
+  _startDocumentExchanges () {
+    if (this._documentExchangesStarted || !this.agent || typeof this.agent.on !== 'function') return;
+    this._documentExchangesStarted = true;
+    this.agent.on('documentExchangeFunded', (ev) => {
+      this._onDocumentExchangeFunded(ev).catch((err) => {
+        console.warn('[HUB:EXCHANGE] funded notice:', err && err.message ? err.message : err);
+      });
+    });
+    this.agent.on('documentExchangeState', () => this._scheduleDocumentExchangePersist());
+    this._restoreDocumentExchanges();
+    const bitcoin = this._getBitcoinService();
+    if (bitcoin && Number(bitcoin.height) > 0) this._refreshDocumentExchangeLocktime(bitcoin.height);
+    this._syncDocumentExchangeListings();
+  }
+
+  /**
+   * Unfinished exchanges (sensitive: secrets and ciphertexts) survive restarts.
+   * @private
+   */
+  _restoreDocumentExchanges () {
+    if (!this.fs || typeof this.fs.readFile !== 'function' || typeof this.agent.importDocumentExchanges !== 'function') return 0;
+    try {
+      const raw = this.fs.readFile(DOCUMENT_EXCHANGES_PATH);
+      if (!raw) return 0;
+      return this.agent.importDocumentExchanges(parseFilesystemJson(raw));
+    } catch (err) {
+      console.warn('[HUB:EXCHANGE] could not restore exchanges:', err && err.message ? err.message : err);
+      return 0;
+    }
+  }
+
+  /** @private */
+  _scheduleDocumentExchangePersist () {
+    if (this._documentExchangePersistTimer || !this.fs || typeof this.fs.publish !== 'function') return;
+    this._documentExchangePersistTimer = setTimeout(() => {
+      this._documentExchangePersistTimer = null;
+      this._persistDocumentExchanges().catch(() => {});
+    }, 500);
+    if (typeof this._documentExchangePersistTimer.unref === 'function') this._documentExchangePersistTimer.unref();
+  }
+
+  /** @private */
+  async _persistDocumentExchanges () {
+    if (!this.agent || typeof this.agent.exportDocumentExchanges !== 'function' || !this.fs) return;
+    try {
+      await this.fs.publish(DOCUMENT_EXCHANGES_PATH, this.agent.exportDocumentExchanges());
+    } catch (err) {
+      console.warn('[HUB:EXCHANGE] could not save exchanges:', err && err.message ? err.message : err);
+    }
+  }
+
+  /**
+   * Seller claims of document-exchange HTLCs, by exchange id, loaded once
+   * from `bitcoin/exchange-claims.json`. Each keeps the secret it claims
+   * with: a finished exchange leaves the Peer, the funded coin does not.
+   * @returns {Map<string, Object>}
+   * @private
+   */
+  _documentExchangeClaims () {
+    if (!this._exchangeClaims) {
+      this._exchangeClaims = new Map();
+      try {
+        const raw = this.fs && typeof this.fs.readFile === 'function' ? this.fs.readFile(DOCUMENT_EXCHANGE_CLAIMS_PATH) : null;
+        const saved = raw ? parseFilesystemJson(raw) : null;
+        const rows = saved && saved.claims && typeof saved.claims === 'object' ? saved.claims : {};
+        for (const [k, v] of Object.entries(rows)) if (v && typeof v === 'object') this._exchangeClaims.set(k, v);
+      } catch (_) {}
+    }
+    return this._exchangeClaims;
+  }
+
+  /** @private */
+  async _persistDocumentExchangeClaims () {
+    try {
+      const claims = this._documentExchangeClaims();
+      const now = Date.now();
+      for (const [k, c] of claims) {
+        const done = c.claimConfirmed || c.claimAbandoned;
+        if (done && now - (c.updatedAt || c.createdAt || 0) > DOCUMENT_EXCHANGE_CLAIM_KEEP_MS) claims.delete(k);
+      }
+      if (!this.fs || typeof this.fs.publish !== 'function') return false;
+      const result = await this.fs.publish(DOCUMENT_EXCHANGE_CLAIMS_PATH, { claims: Object.fromEntries(claims), updatedAt: now });
+      if (result === false || (result && result.ok === false)) throw new Error('filesystem write failed');
+      return true;
+    } catch (err) {
+      console.warn('[HUB:EXCHANGE] could not save claims:', err && err.message ? err.message : err);
+      return false;
+    }
+  }
+
+  /**
+   * A buyer says its HTLC is funded. On the L1 HTLC rail the Hub rebuilds the
+   * HTLC from the signed terms, checks the named output pays it at least the
+   * price with enough confirmations and time before the refund lock, then
+   * reveals the secret and claims the coin. A notice that does not check out
+   * yet is kept and checked again on each block. Channel HTLCs are fulfilled
+   * by the channel book (`preimageFor`); credit is never offered here.
+   * @param {Object} ev Peer `documentExchangeFunded`
+   * @returns {Promise<Object>} the claim record, or `{ status, message }`
+   * @private
+   */
+  async _onDocumentExchangeFunded (ev = {}) {
+    const terms = ev.terms || {};
+    const funded = ev.funded || {};
+    const exchangeId = String(ev.exchangeId || '').toLowerCase();
+    if (!exchangeId || ev.rail !== 'htlc') return { status: 'ignored', message: `rail ${ev.rail} is not settled on L1 here` };
+    const txid = String(funded.txid || '').toLowerCase();
+    const vout = Number(funded.vout);
+    if (!/^[0-9a-f]{64}$/.test(txid) || !Number.isSafeInteger(vout) || vout < 0) {
+      return { status: 'error', message: 'funded notice names no funding output' };
+    }
+    const claims = this._documentExchangeClaims();
+    const existing = claims.get(exchangeId);
+    if (existing && existing.revealedAt) return existing;
+    let htlc;
+    try {
+      htlc = new Htlc({
+        network: this._documentExchangeNetwork(),
+        claimPubkey: String(terms.seller),
+        refundPubkey: String(terms.buyer),
+        paymentHash: String(terms.paymentHashHex),
+        refundLocktime: Number(terms.refundLocktime)
+      });
+    } catch (err) {
+      return { status: 'error', message: `terms do not build an HTLC: ${err.message}` };
+    }
+    const own = this.agent && this.agent.key && this.agent.key.pubkey ? String(this.agent.key.pubkey).toLowerCase() : '';
+    if (!own || own.slice(-64) !== String(terms.seller || '').toLowerCase().slice(-64)) {
+      return { status: 'error', message: 'exchange terms name another seller key' };
+    }
+    const record = Object.assign(existing || { exchangeId, createdAt: Date.now() }, {
+      txid,
+      vout,
+      amountSats: Number(terms.priceSats) || 0,
+      paymentHashHex: htlc.paymentHashHex,
+      paymentAddress: htlc.address,
+      claimScriptHex: htlc.claimScript.toString('hex'),
+      refundScriptHex: htlc.refundScript.toString('hex'),
+      refundLockHeight: htlc.refundLocktime,
+      updatedAt: Date.now()
+    });
+    claims.set(exchangeId, record);
+    const check = await this._checkDocumentExchangeFunding(record);
+    if (!check.ok) {
+      record.pending = check.error;
+      this._persistDocumentExchangeClaims();
+      return { status: 'pending', message: check.error, exchangeId };
+    }
+    return this._revealAndClaimDocumentExchange(record);
+  }
+
+  /**
+   * Whether a recorded funding output pays the HTLC, confirmed and early enough.
+   * @param {Object} record exchange claim record
+   * @returns {Promise<{ ok: boolean, error: (string|undefined), confirmations: (number|undefined), tip: (number|undefined) }>}
+   * @private
+   */
+  async _checkDocumentExchangeFunding (record) {
+    const bitcoin = this._getBitcoinService();
+    if (!bitcoin || typeof bitcoin._makeRPCRequest !== 'function') return { ok: false, error: 'Bitcoin service unavailable' };
+    let tx;
+    let tip;
+    try {
+      tip = Number(await bitcoin._makeRPCRequest('getblockcount', []));
+      if (!Number.isSafeInteger(tip) || tip < 0) throw new Error('invalid block height');
+    } catch (err) {
+      return { ok: false, error: `Bitcoin tip unavailable: ${err.message || err}` };
+    }
+    try {
+      tx = await bitcoin._makeRPCRequest('getrawtransaction', [record.txid, true]);
+    } catch (_) { /* A confirmed transaction may need its block hash. */ }
+    if (!tx) {
+      try {
+        tx = await this._findL1TxInRecentBlocks(bitcoin, record.txid, tip);
+      } catch (err) {
+        return { ok: false, error: `funding transaction not found: ${err.message || err}`, tip };
+      }
+      if (!tx) return { ok: false, error: 'funding transaction not found', tip };
+    }
+    const out = tx && Array.isArray(tx.vout) ? tx.vout.find((o) => Number(o.n) === record.vout) : null;
+    const address = out && out.scriptPubKey && (out.scriptPubKey.address || (Array.isArray(out.scriptPubKey.addresses) ? out.scriptPubKey.addresses[0] : null));
+    const sats = out ? Math.round(Number(out.value) * 1e8) : 0;
+    if (!out || address !== record.paymentAddress) return { ok: false, error: 'funding output does not pay the exchange HTLC', tip };
+    if (!Number.isFinite(sats) || sats < record.amountSats) return { ok: false, error: `funding output pays ${sats} sats, the price is ${record.amountSats}`, tip };
+    const confirmations = Number(tx.confirmations) || 0;
+    const refusal = Htlc.claimRefusal({ tipHeight: tip, refundLocktime: record.refundLockHeight, confirmations });
+    if (refusal) return { ok: false, error: refusal, confirmations, tip };
+    record.fundedTxHex = typeof tx.hex === 'string' ? tx.hex : record.fundedTxHex;
+    return { ok: true, confirmations, tip };
+  }
+
+  /**
+   * The funding checked out: reveal the exchange secret to the buyer, keep it
+   * for the claim, and claim the HTLC to this Hub's wallet.
+   * @param {Object} record exchange claim record
+   * @returns {Promise<Object>}
+   * @private
+   */
+  async _revealAndClaimDocumentExchange (record) {
+    if (!record.preimageHex) {
+      const secret = this.agent.documentExchangePreimage(record.paymentHashHex, { amountSats: record.amountSats });
+      if (!secret) {
+        record.pending = 'no exchange secret for this payment hash';
+        this._persistDocumentExchangeClaims();
+        return { status: 'error', message: record.pending, exchangeId: record.exchangeId };
+      }
+      record.preimageHex = secret;
+    }
+    if (!record.revealedAt) {
+      // Keep the secret on disk before the buyer can learn it, so a restart
+      // after the reveal can still claim the coin.
+      record.updatedAt = Date.now();
+      if (!await this._persistDocumentExchangeClaims()) {
+        record.pending = 'could not save the exchange secret before revealing it';
+        return { status: 'pending', message: record.pending, exchangeId: record.exchangeId };
+      }
+      if (record.revealedAt || record.claimAbandoned) return record;
+      const r = this.agent.revealDocumentExchange(record.exchangeId);
+      if (!r.ok) console.warn('[HUB:EXCHANGE] reveal:', record.exchangeId, r.error);
+      record.revealedAt = Date.now();
+    }
+    delete record.pending;
+    record.updatedAt = Date.now();
+    await this._persistDocumentExchangeClaims();
+    this._scheduleDocumentExchangePersist();
+    try {
+      this._mergePersistedTxLabel(record.txid, 'inventory_htlc', { exchangeId: record.exchangeId, phase: 'fund', amountSats: record.amountSats });
+    } catch (_) {}
+    await this._claimDocumentExchange(record.exchangeId).catch((err) => {
+      record.claimError = String(err && err.message ? err.message : err).slice(0, 200);
+    });
+    return record;
+  }
+
+  /**
+   * Each block: refresh the quoted refund height, settle funded notices that
+   * now check out, claim revealed exchanges, and follow claims until they confirm.
+   * @returns {Promise<void>}
+   * @private
+   */
+  async _tickDocumentExchanges () {
+    if (this._documentExchangeTicking) return;
+    this._documentExchangeTicking = true;
+    try {
+      const claims = this._documentExchangeClaims();
+      for (const record of [...claims.values()]) {
+        if (record.claimConfirmed || record.claimAbandoned) continue;
+        try {
+          if (!record.revealedAt) {
+            const check = await this._checkDocumentExchangeFunding(record);
+            if (check.ok) await this._revealAndClaimDocumentExchange(record);
+            else if (Number.isSafeInteger(check.tip) && record.refundLockHeight - check.tip < Htlc.CLAIM_SAFETY_BLOCKS) {
+              record.claimAbandoned = true;
+              record.claimError = check.error;
+              record.updatedAt = Date.now();
+              this._persistDocumentExchangeClaims();
+            }
+          } else if (!record.claimTxid) {
+            await this._claimDocumentExchange(record.exchangeId);
+          } else {
+            await this._recheckDocumentExchangeClaim(record);
+          }
+        } catch (err) {
+          console.warn('[HUB:EXCHANGE] claim tick:', record.exchangeId, err && err.message ? err.message : err);
+        }
+      }
+    } finally {
+      this._documentExchangeTicking = false;
+    }
+  }
+
+  /**
+   * A new wallet address for an HTLC claim: Taproot, else segwit, else
+   * whatever the Bitcoin service gives. Sales are often a few thousand sats,
+   * and a legacy input can cost more than that to spend.
+   * @private
+   */
+  async _htlcPayoutAddress (bitcoin) {
+    if (bitcoin && typeof bitcoin._makeWalletRequest === 'function') {
+      if (typeof bitcoin._loadWallet === 'function') {
+        try { await bitcoin._loadWallet(bitcoin.walletName); } catch (_) {}
+      }
+      for (const type of ['bech32m', 'bech32']) {
+        try {
+          const address = await bitcoin._makeWalletRequest('getnewaddress', ['', type], bitcoin.walletName);
+          if (typeof address === 'string' && address) return address;
+        } catch (_) {}
+      }
+    }
+    return bitcoin.getUnusedAddress();
+  }
+
+  /**
+   * Fee for an HTLC claim: the node's estimate for confirming well before the
+   * refund lock (a shorter target as the lock nears), at least 1 sat/vB and at
+   * most the sale less dust. Without an estimate (regtest), up to 1,000 sats.
+   * @param {object} bitcoin Bitcoin service
+   * @param {object} s claim record (`amountSats`, `refundLockHeight`)
+   * @param {object} [opts] `{ atLeast }` sats, for a replacement
+   * @private
+   */
+  async _htlcClaimFeeSats (bitcoin, s, opts = {}) {
+    const amount = Number(s.amountSats) || 0;
+    const ceiling = Math.max(HTLC_CLAIM_VBYTES, amount - BITCOIN_DUST_SATS);
+    let fee = Math.min(1000, ceiling);
+    try {
+      const tip = Number(await bitcoin._makeRPCRequest('getblockcount', []));
+      const left = Number(s.refundLockHeight) - tip;
+      const target = Math.max(2, Math.min(72, Math.floor(left / 3)));
+      const estimate = await bitcoin._makeRPCRequest('estimatesmartfee', [target]);
+      const btcPerKvB = estimate && Number(estimate.feerate);
+      if (btcPerKvB > 0) fee = Math.ceil(Math.round(btcPerKvB * 1e8) * HTLC_CLAIM_VBYTES / 1000);
+    } catch (_) {}
+    if (opts.atLeast) fee = Math.max(fee, Number(opts.atLeast));
+    return Math.max(HTLC_CLAIM_VBYTES, Math.min(ceiling, fee));
+  }
+
+  /**
+   * Follow a claim paid to this Hub's wallet until it confirms: rebroadcast it
+   * when it drops out of the mempool (or build it again at today's fee when
+   * that fails), replace it with a higher fee near the refund lock, and give
+   * the sale up when the buyer's refund took the coin.
+   * @param {object} s claim record with `claimTxid` and `claimTxHex`
+   * @returns {Promise<string|null>} what happened, or null when it can't tell
+   * @private
+   */
+  async _recheckDocumentExchangeClaim (s) {
+    const bitcoin = this._getBitcoinService();
+    if (!bitcoin || typeof bitcoin._makeWalletRequest !== 'function') return null;
+    const confirmations = async (txid) => {
+      try {
+        const tx = await bitcoin._makeWalletRequest('gettransaction', [txid], bitcoin.walletName);
+        return Number(tx && tx.confirmations);
+      } catch (_) {
+        return null;
+      }
+    };
+    const save = () => {
+      s.updatedAt = Date.now();
+      this._persistDocumentExchangeClaims();
+    };
+    const conf = await confirmations(s.claimTxid);
+    if (conf == null || !Number.isFinite(conf)) return null;
+    if (conf > 0) {
+      s.claimConfirmed = true;
+      save();
+      return 'confirmed';
+    }
+    if (conf < 0) {
+      for (const earlier of s.claimTxidsEarlier || []) {
+        if ((await confirmations(earlier)) > 0) {
+          s.claimTxidsEarlier = [s.claimTxid].concat(s.claimTxidsEarlier.filter((t) => t !== earlier));
+          s.claimTxid = earlier;
+          s.claimConfirmed = true;
+          save();
+          return 'confirmed';
+        }
+      }
+      s.claimAbandoned = true;
+      s.claimError = 'The claim conflicts with another spend of the coin (the buyer refunded).';
+      save();
+      return 'conflicted';
+    }
+    let inMempool = true;
+    try {
+      await bitcoin._makeRPCRequest('getmempoolentry', [s.claimTxid]);
+    } catch (e) {
+      if (!/not in mempool/i.test(String(e && e.message))) return null;
+      inMempool = false;
+    }
+    if (!inMempool) {
+      try {
+        await bitcoin._makeRPCRequest('sendrawtransaction', [s.claimTxHex]);
+        return 'rebroadcast';
+      } catch (_) {
+        const r = await this._claimDocumentExchange(s.exchangeId, { replace: true });
+        if (r.status === 'success') return 'reclaimed';
+        if (/missingorspent|already spent/i.test(String(r.message || ''))) {
+          s.claimAbandoned = true;
+          s.claimError = String(r.message).slice(0, 200);
+          save();
+          return 'conflicted';
+        }
+        return null;
+      }
+    }
+    const tip = Number(await bitcoin._makeRPCRequest('getblockcount', []).catch(() => NaN));
+    if (!Number.isFinite(tip) || Number(s.refundLockHeight) - tip > DOCUMENT_EXCHANGE_CLAIM_BUMP_BLOCKS) return 'waiting';
+    if (s.claimBumpHeight === tip) return 'waiting';
+    const was = Number(s.claimFeeSats) || 0;
+    const feeSats = await this._htlcClaimFeeSats(bitcoin, s, { atLeast: was * 2 + HTLC_CLAIM_VBYTES });
+    s.claimBumpHeight = tip;
+    save();
+    if (feeSats <= was) return 'waiting';
+    const r = await this._claimDocumentExchange(s.exchangeId, { feeSats, replace: true });
+    return r.status === 'success' ? 'bumped' : null;
+  }
+
+  /**
+   * One claim per exchange at a time: a second caller gets the claim in flight.
+   * @param {string} exchangeId
+   * @param {Object} [opts] `{ feeSats, replace, toAddress }`
+   * @returns {Promise<Object>}
+   * @private
+   */
+  _claimDocumentExchange (exchangeId, opts = {}) {
+    const id = String(exchangeId || '').toLowerCase();
+    if (!this._exchangeClaimsInFlight) this._exchangeClaimsInFlight = new Map();
+    const inFlight = this._exchangeClaimsInFlight.get(id);
+    if (id && inFlight) return inFlight;
+    const claim = this._claimDocumentExchangeNow(id, opts).finally(() => {
+      this._exchangeClaimsInFlight.delete(id);
+    });
+    if (id) this._exchangeClaimsInFlight.set(id, claim);
+    return claim;
+  }
+
+  /** @private */
+  async _claimDocumentExchangeNow (exchangeId, opts = {}) {
+    const deny = (message) => ({ type: 'DocumentExchangeClaimResult', status: 'error', exchangeId, message });
+    const s = this._documentExchangeClaims().get(exchangeId);
+    if (!s) return deny('Unknown exchange claim.');
+    if (!s.preimageHex) return deny('Exchange not revealed yet.');
+    if (s.claimTxid && !opts.replace) {
+      return { type: 'DocumentExchangeClaimResult', status: 'success', message: 'Already claimed.', exchangeId, claimTxid: s.claimTxid };
+    }
+    const bitcoin = this._getBitcoinService();
+    if (!bitcoin) return deny('Bitcoin service unavailable.');
+    const key = this.agent && this.agent.key;
+    const priv = key && key.keypair && typeof key.keypair.getPrivate === 'function'
+      ? key.keypair.getPrivate('bytes')
+      : null;
+    if (!priv || !Buffer.isBuffer(priv) || priv.length !== 32) {
+      return deny('Hub identity key has no usable secp256k1 private key for signing.');
+    }
+    let rawHex = s.fundedTxHex || null;
+    let confirmations = 0;
+    let tip = null;
+    try {
+      const verbose = await bitcoin._makeRPCRequest('getrawtransaction', [s.txid, true]);
+      confirmations = Number(verbose && verbose.confirmations) || 0;
+      if (!rawHex && verbose && typeof verbose.hex === 'string') rawHex = verbose.hex;
+      tip = Number(await bitcoin._makeRPCRequest('getblockcount', []));
+    } catch (e) {
+      return deny(e && e.message ? e.message : 'could not read the funding transaction');
+    }
+    const refusal = Htlc.claimRefusal({ tipHeight: tip, refundLocktime: s.refundLockHeight, confirmations });
+    if (refusal) return deny(refusal);
+    const givenDest = String(opts.toAddress || '').trim();
+    const dest = givenDest || await this._htlcPayoutAddress(bitcoin);
+    const feeSats = Number(opts.feeSats) || await this._htlcClaimFeeSats(bitcoin, s);
+    let bundle;
+    try {
+      bundle = Htlc.prepareClaimPsbt({
+        networkName: bitcoin.network || 'regtest',
+        fundedTxHex: rawHex,
+        paymentAddress: s.paymentAddress,
+        claimScript: Buffer.from(s.claimScriptHex, 'hex'),
+        refundScript: Buffer.from(s.refundScriptHex, 'hex'),
+        preimage32: Buffer.from(s.preimageHex, 'hex'),
+        destinationAddress: dest,
+        feeSats,
+        tipHeight: tip,
+        confirmations,
+        refundLocktimeHeight: s.refundLockHeight
+      });
+    } catch (e) {
+      return deny(e && e.message ? e.message : 'Failed to build claim transaction.');
+    }
+    let txHex;
+    try {
+      ({ txHex } = Htlc.signClaim(bundle, priv));
+    } catch (e) {
+      return deny(e && e.message ? e.message : 'Failed to sign claim transaction.');
+    }
+    let claimTxid;
+    try {
+      claimTxid = await bitcoin._makeRPCRequest('sendrawtransaction', [txHex]);
+    } catch (e) {
+      return deny(e && e.message ? e.message : 'sendrawtransaction failed.');
+    }
+    if (s.claimTxid && s.claimTxid !== claimTxid) {
+      s.claimTxidsEarlier = [s.claimTxid].concat(s.claimTxidsEarlier || []).slice(0, 8);
+    }
+    s.claimTxid = claimTxid;
+    s.claimTxHex = txHex;
+    s.claimFeeSats = bundle.fee;
+    s.updatedAt = Date.now();
+    delete s.claimError;
+    this._persistDocumentExchangeClaims();
+    try {
+      this._mergePersistedTxLabel(claimTxid, 'inventory_htlc_claim', { exchangeId, phase: 'seller_claim' });
+    } catch (_) {}
+    console.debug('[HUB:EXCHANGE] seller claim broadcast', exchangeId, claimTxid);
+    return {
+      type: 'DocumentExchangeClaimResult',
+      status: 'success',
+      exchangeId,
+      claimTxid,
+      fundedTxid: s.txid,
+      toAddress: dest,
+      feeSats: bundle.fee,
+      destSats: bundle.destSats
+    };
+  }
+
+  /**
+   * A document the market agent bought and assembled: stored as this Hub's own
+   * (unpublished) document, like a file a peer sent.
+   * @param {{ documentId: string, buffer: Buffer }} ev Market `documentAssembled`
+   * @returns {Promise<Object|null>} stored document metadata
+   * @private
+   */
+  async _storeBoughtDocument (ev = {}) {
+    const buffer = ev && Buffer.isBuffer(ev.buffer) ? ev.buffer : null;
+    const label = this._normalizeDocumentId(ev && ev.documentId);
+    if (!buffer || !label) return null;
+    const sizeErr = this._validateDocumentSize(buffer);
+    if (sizeErr) return null;
+    const sha256 = hubSealedDocument.sha256Hex(buffer);
+    const offer = this.market && this.market.book && typeof this.market.book.listOffers === 'function'
+      ? (this.market.book.listOffers({ documentId: label }) || [])[0]
+      : null;
+    const now = new Date().toISOString();
+    const doc = {
+      id: sha256,
+      sha256,
+      name: label,
+      mime: (offer && offer.mime) || 'application/octet-stream',
+      size: buffer.length,
+      created: now,
+      contentBase64: buffer.toString('base64'),
+      boughtAs: label
+    };
+    await this.fs.publish(`documents/${sha256}.json`, doc);
+    this._state.documents = this._state.documents || {};
+    this._state.documents[sha256] = { id: sha256, sha256, name: doc.name, mime: doc.mime, size: doc.size, created: now, boughtAs: label };
+    this.commit();
+    if (typeof this.recordActivity === 'function') {
+      this.recordActivity({ type: 'Receive', object: { type: 'Document', id: sha256, name: doc.name, mime: doc.mime, size: doc.size, source: 'document-exchange' } });
+    }
+    return this._state.documents[sha256];
   }
 
   /**
@@ -7435,197 +7999,7 @@ class Hub extends Service {
   }
 
   /**
-   * Open a per-blob priced document with the batch preimage `S`.
-   * Wraps live in the private batches file, not the public document.
-   * @private
-   * @param {Object} parsed
-   * @param {Buffer} secret
-   * @param {string} documentId
-   * @returns {Buffer}
-   */
-  _openPerBlobDocument (parsed, secret, documentId) {
-    const batch = this._readBlobBatch(documentId);
-    if (!batch) throw new Error('sealed document missing batch wraps');
-    const { openBlobBatch, openCiphertext } = require('@fabric/core/functions/documentSealedExchange');
-    const body = Buffer.from(parsed.contentBase64, 'base64');
-    const parts = [];
-    let offset = 0;
-    for (const part of parsed.parts || []) {
-      const size = Number(part.size);
-      if (!Number.isSafeInteger(size) || size <= 0 || offset + size > body.length) throw new Error(`blob ${part.index} is outside the delivered file`);
-      const ciphertext = body.subarray(offset, offset + size);
-      offset += size;
-      // GCM only proves the seller's key; the blob must also be the one the batch commits.
-      const blobHashHex = String(part.blobHashHex || '').toLowerCase();
-      const leaf = batch.blobs.find((b) => Number(b.blobIndex) === Number(part.index));
-      if (!/^[0-9a-f]{64}$/.test(blobHashHex) || !leaf || String(leaf.blobHashHex || '').toLowerCase() !== blobHashHex ||
-        crypto.createHash('sha256').update(ciphertext).digest('hex') !== blobHashHex) {
-        throw new Error(`blob ${part.index} does not match its committed hash`);
-      }
-      const opened = openBlobBatch({ batch, preimageHex: secret.toString('hex'), blobIndex: part.index });
-      if (!opened.ok) throw new Error(opened.error || 'batch unwrap failed');
-      parts.push(openCiphertext(ciphertext, Buffer.from(opened.keyHex, 'hex'), part.iv));
-    }
-    if (offset !== body.length) throw new Error('delivered file has bytes outside its blobs');
-    return Buffer.concat(parts);
-  }
-
-  /**
-   * The private batch of blob-key wraps for a per-blob sealed document, sealed
-   * here or delivered with a bought copy. Absent from public document JSON.
-   * @private
-   * @param {string} documentId
-   * @returns {Object|null} core `DocumentBlobBatch`
-   */
-  _readBlobBatch (documentId) {
-    try {
-      const raw = this.fs.readFile(`documents/${documentId}.batches`);
-      if (!raw) return null;
-      const stored = JSON.parse(Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw));
-      const batch = stored && stored.batches && stored.batches[0];
-      return batch && Array.isArray(batch.blobs) ? batch : null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /**
-   * Header and per-blob entries for selling a per-blob sealed document: the
-   * stored ciphertext goes as-is, each frame carrying its blob's IV and the
-   * blob key wrapped under the batch preimage `S`.
-   * @private
-   * @param {Object} doc - documents/{id}.json body with `encryption.perBlob`
-   * @param {Buffer} preimageBuf - `S`
-   * @returns {{ header: Object, sealedParts: Array<Object> }|{ error: string }}
-   */
-  _perBlobShareMeta (doc, preimageBuf) {
-    const batch = this._readBlobBatch(doc.id);
-    if (!batch) return { error: 'sealed document missing batch wraps' };
-    const paymentHashHex = documentContentKey.paymentHashHexFromKey(preimageBuf);
-    if (String(batch.paymentHashHex).toLowerCase() !== paymentHashHex || String(batch.documentId) !== String(doc.id)) {
-      return { error: 'HTLC preimage does not open this document\'s blob keys' };
-    }
-    const wraps = new Map(batch.blobs.map((b) => [Number(b.blobIndex), b]));
-    const parts = Array.isArray(doc.parts) ? doc.parts : [];
-    const sealedParts = parts.map((p, i) => {
-      const w = Number(p.index) === i ? wraps.get(i) : null;
-      return w ? { iv: p.iv, keyHashHex: p.keyHashHex, wrappedKeyHex: w.wrappedKeyHex, size: Number(p.size) } : null;
-    });
-    if (!sealedParts.length || sealedParts.some((p) => !p)) return { error: 'sealed document missing batch wraps' };
-    return {
-      header: {
-        v: 2,
-        scheme: doc.encryption.scheme,
-        perBlob: true,
-        merkleRootHex: String(batch.merkleRootHex || doc.encryption.merkleRootHex),
-        blobTotal: sealedParts.length,
-        paymentHashHex
-      },
-      sealedParts
-    };
-  }
-
-  /**
-   * Buyer-targeted HTLC key reveal (never embed preimage in relayed file chunks).
-   * @param {string} address - next-hop connection key
-   * @param {object} payload
-   * @param {{ deliveryFabricId: (string|undefined), fileRelayTtl: (number|undefined)}|null} [relayMeta]
-   */
-  _sendHtlcKeyRevealToPeer (address, payload, relayMeta = null) {
-    if (!address || !this.agent.connections[address]) {
-      return { status: 'error', message: 'peer not connected' };
-    }
-    const body = {
-      type: 'HTLC_KEY_REVEAL',
-      settlementId: payload.settlementId,
-      documentId: payload.documentId,
-      preimageHex: payload.preimageHex,
-      paymentHashHex: payload.paymentHashHex || null,
-      created: Date.now()
-    };
-    if (relayMeta && relayMeta.deliveryFabricId) {
-      let ttl = Number(relayMeta.fileRelayTtl);
-      if (!Number.isFinite(ttl) || ttl <= 0) ttl = INVENTORY_FILE_RELAY_TTL;
-      ttl = Math.min(16, Math.max(1, Math.round(ttl)));
-      body.deliveryFabricId = String(relayMeta.deliveryFabricId).trim();
-      body.fileRelayTtl = ttl;
-    }
-    // Mesh body = UTF-8 text (HTLC reveal JSON as opaque text, not a chat envelope).
-    this._sendVectorToPeer(address, ['P2P_CHAT_MESSAGE', JSON.stringify(body)]);
-    return { status: 'success' };
-  }
-
-  /**
-   * Keep the content key a seller revealed to this Hub for a document it bought.
-   * The key is kept only when SHA-256(key) is the payment hash on the delivered
-   * file (`htlcFileV1`), so no peer can attach a key to another document. A
-   * reveal that arrives before the file waits (a few, briefly) for it.
-   * @param {object} reveal `HTLC_KEY_REVEAL` body
-   * @returns {Promise<boolean>} true when the key is stored
-   */
-  async _acceptHtlcKeyReveal (reveal) {
-    const documentId = this._normalizeDocumentId(reveal && reveal.documentId);
-    const keyHex = String((reveal && reveal.preimageHex) || '').trim().toLowerCase();
-    if (!documentId || /[\\/]/.test(documentId) || !/^[0-9a-f]{64}$/.test(keyHex)) return false;
-    let doc = null;
-    try {
-      const raw = this.fs.readFile(`documents/${documentId}.json`);
-      doc = raw ? JSON.parse(raw) : null;
-    } catch (_) {}
-    if (!this._pendingHtlcReveals) this._pendingHtlcReveals = new Map();
-    if (!doc || !doc.htlcFileV1) {
-      this._pendingHtlcReveals.delete(documentId);
-      this._pendingHtlcReveals.set(documentId, { reveal: { documentId, preimageHex: keyHex }, at: Date.now() });
-      while (this._pendingHtlcReveals.size > 32) {
-        this._pendingHtlcReveals.delete(this._pendingHtlcReveals.keys().next().value);
-      }
-      return false;
-    }
-    this._pendingHtlcReveals.delete(documentId);
-    const want = String(doc.htlcFileV1.paymentHashHex || '').toLowerCase();
-    if (documentContentKey.paymentHashHexFromKey(keyHex) !== want) return false;
-    await documentContentKey.writeContentKey(this.fs, documentId, Buffer.from(keyHex, 'hex'));
-    if (documentFileShare.isPerBlobHeader(doc.htlcFileV1)) {
-      // Same shape the seller keeps (`parts` here, wraps in the private batch file), so a resale sends it as-is.
-      if (!documentContentKey.isSealedDocument(doc) && Array.isArray(doc.parts) && this._readBlobBatch(documentId)) {
-        const header = doc.htlcFileV1;
-        await this.fs.publish(`documents/${documentId}.json`, {
-          ...doc,
-          encryption: {
-            scheme: documentContentKey.SEALED_SCHEMES.includes(header.scheme) ? header.scheme : documentContentKey.CONVERGENT_SCHEME,
-            perBlob: true,
-            merkleRootHex: String(header.merkleRootHex).toLowerCase(),
-            blobTotal: Number(header.blobTotal)
-          }
-        });
-      }
-    } else if (!documentContentKey.isSealedDocument(doc)) {
-      // Same ciphertext and IV as the seller's: a resale sends it as-is instead of sealing it again.
-      await this.fs.publish(`documents/${documentId}.json`, {
-        ...doc,
-        encryption: {
-          scheme: documentContentKey.SCHEME,
-          iv: doc.htlcFileV1.iv,
-          contentSha256: crypto.createHash('sha256').update(Buffer.from(doc.contentBase64, 'base64')).digest('hex')
-        }
-      });
-    }
-    this._loadInventoryPurchases();
-    let delivered = false;
-    for (const p of this._inventoryPurchases.values()) {
-      if (p.documentId === documentId && p.paymentHashHex === want && p.status === 'PAID') {
-        p.status = 'DELIVERED';
-        p.deliveredAt = Date.now();
-        delivered = true;
-      }
-    }
-    if (delivered) this._persistInventoryPurchases();
-    return true;
-  }
-
-  /**
-   * Whether to store a file a peer pushed. A file this Hub paid for always gets in;
-   * anything else counts against an hourly byte budget per sending host and in
+   * Whether to store a file a peer pushed. It counts against an hourly byte budget per sending host and in
    * total, so peers can't fill the disk with files nobody asked for.
    * @private
    * @param {string} documentId
@@ -7634,10 +8008,6 @@ class Hub extends Service {
    * @returns {boolean}
    */
   _admitIncomingFile (documentId, bytes, originName) {
-    this._loadInventoryPurchases();
-    for (const p of this._inventoryPurchases.values()) {
-      if (p && p.documentId === documentId && p.status === 'PAID') return true;
-    }
     const now = Date.now();
     const log = (this._incomingFileLog || []).filter((e) => now - e.at < INCOMING_FILE_WINDOW_MS);
     this._incomingFileLog = log;
@@ -7656,296 +8026,14 @@ class Hub extends Service {
   }
 
   /**
-   * Admin-only: plaintext of a document this Hub bought over an inventory HTLC.
-   * Uses the key the seller revealed, or `preimageHex` read from the seller's
-   * on-chain claim when the reveal never arrived (kept once it checks out).
-   * @param {Object} body - { id, adminToken|token, preimageHex? }
+   * Send document bytes to a connected peer (P2P_FILE_SEND chunks).
+   * @param {string} address - Peer connection key (host:port) — immediate next hop.
+   * @param {string|Object} docOrId - Document id or in-memory `{ id, contentBase64, ... }`.
+   * Plaintext only: a sealed document is sold through a document exchange.
+   * @param {Object|null} [fileRelayMeta] - When set, each chunk includes `deliveryFabricId` / `fileRelayTtl` so intermediaries can forward.
+   * @returns {Promise<{status: string, document: (Object|undefined), message: (string|undefined)}>}
    */
-  async _openPurchasedDocument (body = {}) {
-    const deny = (message) => ({ type: 'OpenPurchasedDocumentResult', status: 'error', message });
-    if (!this.setup.verifyAdminToken(body.adminToken || body.token)) return deny('Admin token required.');
-    const documentId = this._normalizeDocumentId(body.id || body.documentId);
-    if (!documentId || /[\\/]/.test(documentId)) return deny('id is required.');
-    let doc = null;
-    try {
-      const raw = this.fs.readFile(`documents/${documentId}.json`);
-      doc = raw ? JSON.parse(raw) : null;
-    } catch (_) {}
-    if (!doc || !doc.contentBase64) return deny('document not held here');
-    if (!doc.htlcFileV1) return deny('document was not bought over an inventory HTLC');
-    if (body.preimageHex) await this._acceptHtlcKeyReveal({ documentId, preimageHex: body.preimageHex });
-    const key = documentContentKey.readContentKey(this.fs, documentId);
-    if (!key) return deny('no content key yet: wait for the seller\'s reveal, or pass preimageHex from its claim');
-    let plaintext;
-    if (documentFileShare.isPerBlobHeader(doc.htlcFileV1)) {
-      if (!Array.isArray(doc.parts)) return deny('delivery is missing its per-blob parts');
-      try {
-        plaintext = this._openPerBlobDocument(doc, key, documentId);
-      } catch (err) {
-        return deny(err && err.message ? err.message : 'decrypt failed');
-      }
-    } else {
-      const opened = documentContentKey.openWithClaimPreimage({
-        ciphertext: Buffer.from(doc.contentBase64, 'base64'),
-        preimageHex: key.toString('hex'),
-        paymentHashHex: doc.htlcFileV1.paymentHashHex,
-        iv: doc.htlcFileV1.iv
-      });
-      if (!opened.ok) return deny(opened.error || 'decrypt failed');
-      plaintext = opened.plaintext;
-    }
-    return {
-      type: 'OpenPurchasedDocumentResult',
-      status: 'success',
-      document: {
-        id: documentId,
-        name: doc.name,
-        mime: doc.mime || 'application/octet-stream',
-        size: plaintext.length,
-        sha256: crypto.createHash('sha256').update(plaintext).digest('hex'),
-        contentBase64: plaintext.toString('base64')
-      }
-    };
-  }
-
-  /**
-   * Buyer purchases survive restarts: a funded HTLC the seller never delivered
-   * is money the buyer takes back only while it remembers the quote.
-   * @private
-   */
-  _loadInventoryPurchases () {
-    if (!this._inventoryPurchases) this._inventoryPurchases = new Map();
-    if (this._inventoryPurchasesLoaded) return;
-    this._inventoryPurchasesLoaded = true;
-    try {
-      const raw = this.fs && typeof this.fs.readFile === 'function' ? this.fs.readFile('bitcoin/inventory-purchases.json') : null;
-      if (!raw) return;
-      const j = JSON.parse(raw);
-      const saved = j && j.purchases && typeof j.purchases === 'object' ? j.purchases : {};
-      for (const [k, v] of Object.entries(saved)) {
-        if (v && typeof v === 'object' && !this._inventoryPurchases.has(k)) this._inventoryPurchases.set(k, v);
-      }
-    } catch (_) {
-      /* missing or invalid file */
-    }
-  }
-
-  /** @private */
-  _persistInventoryPurchases () {
-    try {
-      if (!this.fs || typeof this.fs.publish !== 'function') return;
-      this.fs.publish('bitcoin/inventory-purchases.json', { purchases: Object.fromEntries(this._inventoryPurchases), updatedAt: Date.now() });
-    } catch (e) {
-      console.warn('[HUB] bitcoin/inventory-purchases.json persist failed:', e && e.message ? e.message : e);
-    }
-  }
-
-  /**
-   * The Hub identity key's 32-byte private key, checked against `pubkey`.
-   * @param {Buffer} pubkey compressed key the HTLC leaf names
-   * @returns {Buffer|null}
-   * @private
-   */
-  _htlcSigningKey (pubkey) {
-    const key = this.agent && this.agent.key;
-    const priv = key && key.keypair && typeof key.keypair.getPrivate === 'function'
-      ? key.keypair.getPrivate('bytes')
-      : null;
-    if (!priv || !Buffer.isBuffer(priv) || priv.length !== 32 || !pubkey) return null;
-    const signer = Htlc.signerFromPriv32(priv);
-    return Buffer.compare(signer.publicKey, pubkey) === 0 ? priv : null;
-  }
-
-  /**
-   * Admin-only buyer payment for an inventory HTLC quote. The quote is rebuilt
-   * from the seller's key, the payment hash, the lock, and this Hub's own refund
-   * key; a seller-supplied address that doesn't match is never paid.
-   * @param {Object} body - { settlementId | documentId, adminToken, maxSats?, feeRateSatVb? }
-   */
-  async _payInventoryHtlc (body = {}) {
-    const deny = (message) => ({ type: 'PayInventoryHtlcResult', status: 'error', message });
-    if (!this.setup.verifyAdminToken(body.adminToken || body.token)) return deny('Admin token required.');
-    const salesRefusal = this._documentSalesRefusal();
-    if (salesRefusal) return deny(salesRefusal);
-    const settlementId = String(body.settlementId || '').trim();
-    const documentId = this._normalizeDocumentId(body.documentId || body.id);
-    if (!settlementId && !documentId) return deny('settlementId or documentId is required.');
-    this._loadInventoryPurchases();
-    if (settlementId && this._inventoryPurchases.has(settlementId)) {
-      return { type: 'PayInventoryHtlcResult', status: 'success', message: 'Already paid.', purchase: this._inventoryPurchases.get(settlementId) };
-    }
-    const found = documentInventoryMarket.listOffers(this._documentOffersMap())
-      .filter((o) => o && ((o.htlc && o.htlc.settlementId) || (settlementId && Array.isArray(o.earlierQuotes))) &&
-        (!documentId || this._normalizeDocumentId(o.documentId || o.sha256) === documentId))
-      .map((o) => ({
-        offer: o,
-        htlc: o.htlc && (!settlementId || o.htlc.settlementId === settlementId)
-          ? o.htlc
-          : (settlementId && Array.isArray(o.earlierQuotes) ? o.earlierQuotes : []).find((q) => q && q.settlementId === settlementId)
-      }))
-      .filter((c) => c.htlc)
-      .sort((a, b) => (Date.parse(b.offer.receivedAt) || 0) - (Date.parse(a.offer.receivedAt) || 0))[0];
-    if (!found) return deny('No HTLC quote for that document; ask the seller with RequestPeerInventory first.');
-    const offer = found.offer;
-    const h = found.htlc;
-    if (this._inventoryPurchases.has(h.settlementId)) {
-      return { type: 'PayInventoryHtlcResult', status: 'success', message: 'Already paid.', purchase: this._inventoryPurchases.get(h.settlementId) };
-    }
-    const amountSats = Math.round(Number(h.amountSats));
-    if (!Number.isSafeInteger(amountSats) || amountSats <= 0) return deny('The quote has no amount.');
-    const listed = Math.round(Number(offer.purchasePriceSats));
-    if (listed > 0 && amountSats !== listed) return deny(`The quote asks ${amountSats} sats but the listing says ${listed}.`);
-    const maxSats = Number(body.maxSats);
-    if (Number.isFinite(maxSats) && maxSats > 0 && amountSats > maxSats) return deny(`The quote asks ${amountSats} sats, over the ${maxSats} allowed.`);
-    const bitcoin = this._getBitcoinService();
-    if (!bitcoin) return deny('Bitcoin service unavailable.');
-    const refundPubkey = this._sellerHtlcPubkeyCompressed();
-    if (!refundPubkey) return deny('This Hub has no key for the refund path.');
-    const check = Htlc.validateOffer({
-      network: bitcoin.network || 'regtest',
-      claimPubkey: h.sellerPublicKeyHex,
-      refundPubkey,
-      paymentHash: h.paymentHashHex,
-      refundLocktime: Number(h.refundLockHeight),
-      paymentAddress: h.paymentAddress
-    });
-    if (!check.ok) return deny(`The quote is not an HTLC this Hub can refund: ${check.error}`);
-    let tip;
-    try {
-      tip = Number(await bitcoin._makeRPCRequest('getblockcount', []));
-    } catch (e) {
-      return deny(`getblockcount failed: ${e && e.message ? e.message : e}`);
-    }
-    if (!Number.isFinite(tip) || Number(h.refundLockHeight) - tip < INVENTORY_HTLC_MIN_PAY_BLOCKS) {
-      return deny(`The quote's refund lock (block ${h.refundLockHeight}, tip ${tip}) is too close; ask the seller again.`);
-    }
-    const docId = this._normalizeDocumentId(offer.documentId || offer.sha256);
-    let txid;
-    try {
-      txid = await this._hubWalletSend({
-        address: h.paymentAddress,
-        amountSats,
-        feeRateSatVb: Number(body.feeRateSatVb) > 0 ? Number(body.feeRateSatVb) : 2,
-        label: 'inventory_htlc',
-        meta: { documentId: docId, settlementId: h.settlementId, phase: 'fund' }
-      });
-    } catch (e) {
-      return deny(e && e.message ? e.message : 'payment failed');
-    }
-    let fundedTxHex = null;
-    try {
-      const tx = await bitcoin._makeWalletRequest('gettransaction', [txid], bitcoin.walletName);
-      if (tx && typeof tx.hex === 'string') fundedTxHex = tx.hex;
-    } catch (_) {}
-    const purchase = {
-      settlementId: h.settlementId,
-      documentId: docId,
-      name: offer.name || null,
-      seller: offer.peerAlias || offer.peerAddress || offer.peerPubkey || null,
-      sellerPublicKeyHex: h.sellerPublicKeyHex,
-      paymentAddress: h.paymentAddress,
-      paymentHashHex: h.paymentHashHex,
-      refundLockHeight: Number(h.refundLockHeight),
-      amountSats,
-      fundedTxid: txid,
-      fundedTxHex,
-      paidAt: Date.now(),
-      status: 'PAID'
-    };
-    this._inventoryPurchases.set(h.settlementId, purchase);
-    this._persistInventoryPurchases();
-    return { type: 'PayInventoryHtlcResult', status: 'success', purchase };
-  }
-
-  /**
-   * Admin-only buyer refund of an unclaimed inventory HTLC after its lock height.
-   * @param {Object} body - { settlementId, adminToken, toAddress?, feeSats? }
-   */
-  async _refundInventoryHtlc (body = {}) {
-    const deny = (message) => ({ type: 'RefundInventoryHtlcResult', status: 'error', message });
-    if (!this.setup.verifyAdminToken(body.adminToken || body.token)) return deny('Admin token required.');
-    const settlementId = String(body.settlementId || '').trim();
-    if (!settlementId) return deny('settlementId is required.');
-    this._loadInventoryPurchases();
-    const p = this._inventoryPurchases.get(settlementId);
-    if (!p) return deny('No purchase with that settlementId on this Hub.');
-    if (p.refundTxid) return { type: 'RefundInventoryHtlcResult', status: 'success', message: 'Already refunded.', purchase: p };
-    const bitcoin = this._getBitcoinService();
-    if (!bitcoin) return deny('Bitcoin service unavailable.');
-    let tip;
-    try {
-      tip = Number(await bitcoin._makeRPCRequest('getblockcount', []));
-    } catch (e) {
-      return deny(`getblockcount failed: ${e && e.message ? e.message : e}`);
-    }
-    if (!Htlc.refundMature(tip, p.refundLockHeight)) {
-      return deny(`The refund path opens at block ${p.refundLockHeight}; the tip is ${tip} (${p.refundLockHeight - tip} more).`);
-    }
-    const refundPubkey = this._sellerHtlcPubkeyCompressed();
-    const priv = this._htlcSigningKey(refundPubkey);
-    if (!priv) return deny('This Hub\'s key cannot sign the refund leaf.');
-    let htlc;
-    try {
-      htlc = new Htlc({
-        network: bitcoin.network || 'regtest',
-        claimPubkey: p.sellerPublicKeyHex,
-        refundPubkey,
-        paymentHash: p.paymentHashHex,
-        refundLocktime: p.refundLockHeight
-      });
-    } catch (e) {
-      return deny(e && e.message ? e.message : 'HTLC rebuild failed');
-    }
-    if (htlc.address !== p.paymentAddress) return deny('The saved purchase does not match this Hub\'s refund key.');
-    let rawHex = p.fundedTxHex || null;
-    if (!rawHex) {
-      try {
-        rawHex = await bitcoin._makeRPCRequest('getrawtransaction', [p.fundedTxid, false]);
-      } catch (e) {
-        return deny(e && e.message ? e.message : 'getrawtransaction failed');
-      }
-    }
-    const dest = String(body.toAddress || body.destinationAddress || '').trim() || await this._inventoryHtlcPayoutAddress(bitcoin);
-    let signed;
-    try {
-      const bundle = htlc.prepareRefund({ fundedTxHex: rawHex, destinationAddress: dest, feeSats: Number(body.feeSats || 1000) });
-      signed = Htlc.signRefund(bundle, priv);
-    } catch (e) {
-      return deny(e && e.message ? e.message : 'Failed to build the refund.');
-    }
-    let refundTxid;
-    try {
-      refundTxid = await bitcoin._makeRPCRequest('sendrawtransaction', [signed.txHex]);
-    } catch (e) {
-      const message = e && e.message ? e.message : String(e);
-      if (/missingorspent|missing-inputs|inputs-missing/i.test(message)) {
-        return deny('The HTLC is already spent: the seller claimed it, so its claim transaction carries the content key (open with --preimage).');
-      }
-      return deny(message);
-    }
-    p.refundTxid = refundTxid;
-    p.refundedAt = Date.now();
-    p.status = 'REFUNDED';
-    this._persistInventoryPurchases();
-    try {
-      this._mergePersistedTxLabel(refundTxid, 'inventory_htlc_refund', { documentId: p.documentId, settlementId, phase: 'buyer_refund' });
-    } catch (_) {}
-    return { type: 'RefundInventoryHtlcResult', status: 'success', settlementId, refundTxid, toAddress: dest, purchase: p };
-  }
-
-  /** Admin-only: this Hub's inventory purchases, newest first. */
-  _listInventoryPurchases (body = {}) {
-    if (!this.setup.verifyAdminToken(body.adminToken || body.token)) {
-      return { type: 'ListInventoryPurchasesResult', status: 'error', message: 'Admin token required.' };
-    }
-    this._loadInventoryPurchases();
-    const purchases = [...this._inventoryPurchases.values()]
-      .map(({ fundedTxHex, ...rest }) => rest)
-      .sort((a, b) => (b.paidAt || 0) - (a.paidAt || 0));
-    return { type: 'ListInventoryPurchasesResult', status: 'success', purchases };
-  }
-
-  async _sendDocumentToPeerAddress (address, docOrId, fileRelayMeta = null, htlcEncrypt = null) {
+  async _sendDocumentToPeerAddress (address, docOrId, fileRelayMeta = null) {
     if (!address || !this.agent.connections[address]) {
       return { status: 'error', message: 'peer not connected' };
     }
@@ -7966,45 +8054,12 @@ class Hub extends Service {
     }
     if (!doc || !doc.contentBase64) return { status: 'error', message: 'document content missing' };
 
-    let buf = Buffer.from(doc.contentBase64, 'base64');
+    if (documentContentKey.isSealedDocument(doc)) {
+      return { status: 'error', message: 'sealed document: sold through a document exchange, not sent as file frames' };
+    }
+    const buf = Buffer.from(doc.contentBase64, 'base64');
     const sizeErr = this._validateDocumentSize(buf);
     if (sizeErr) return sizeErr;
-
-    /** @type {Object|null} `htlcFileV1` (see documentFileShare.buildFileShareFrames) */
-    let htlcFileV1Header = null;
-    let sealedParts = null;
-    if (htlcEncrypt && htlcEncrypt.preimage32) {
-      const preimageBuf = Buffer.isBuffer(htlcEncrypt.preimage32)
-        ? htlcEncrypt.preimage32
-        : Buffer.from(String(htlcEncrypt.preimage32), 'hex');
-      if (preimageBuf.length !== 32) {
-        return { status: 'error', message: 'HTLC preimage must be 32 bytes.' };
-      }
-      // Sealed-at-rest: content is already AES-GCM ciphertext; send as-is (do not double-encrypt).
-      if (documentContentKey.isSealedDocument(doc) && doc.encryption.perBlob) {
-        const meta = this._perBlobShareMeta(doc, preimageBuf);
-        if (meta.error) return { status: 'error', message: meta.error };
-        htlcFileV1Header = meta.header;
-        sealedParts = meta.sealedParts;
-      } else if (documentContentKey.isSealedDocument(doc) && doc.encryption.iv) {
-        htlcFileV1Header = {
-          v: 1,
-          iv: String(doc.encryption.iv),
-          paymentHashHex: documentContentKey.paymentHashHexFromKey(preimageBuf)
-        };
-      } else {
-        const iv = crypto.randomBytes(12);
-        const cipher = crypto.createCipheriv('aes-256-gcm', preimageBuf, iv);
-        const enc = Buffer.concat([cipher.update(buf), cipher.final()]);
-        const tag = cipher.getAuthTag();
-        buf = Buffer.concat([enc, tag]);
-        htlcFileV1Header = {
-          v: 1,
-          iv: iv.toString('base64'),
-          paymentHashHex: crypto.createHash('sha256').update(preimageBuf).digest('hex')
-        };
-      }
-    }
 
     let relayExtras = null;
     if (fileRelayMeta && fileRelayMeta.deliveryFabricId) {
@@ -8027,8 +8082,6 @@ class Hub extends Service {
         size: doc.size,
         sha256: doc.sha256 || doc.id,
         created: doc.created || new Date().toISOString(),
-        htlcFileV1: htlcFileV1Header,
-        sealedParts,
         relay: relayExtras
       });
     } catch (e) {
@@ -8068,714 +8121,6 @@ class Hub extends Service {
       document: { id: doc.id, name: doc.name },
       merkleRootHex: share.merkleRootHex,
       blobTotal: share.blobTotal
-    };
-  }
-
-  async _attachHtlcToInventoryItems (items, message, htlcDirectConn, requesterFabricId, relayReturnHop = null) {
-    const obj = (message && message.object) || {};
-    if (this._documentSalesRefusal()) return items;
-
-    const buyerHex = String(obj.buyerRefundPublicKey || '').trim();
-    if (!buyerHex || !/^[0-9a-fA-F]{66}$/.test(buyerHex)) return items;
-
-    const buyerBuf = Buffer.from(buyerHex, 'hex');
-    if (buyerBuf.length !== 33 || (buyerBuf[0] !== 0x02 && buyerBuf[0] !== 0x03)) return items;
-
-    const bitcoin = this._getBitcoinService();
-    if (!bitcoin) return items;
-
-    const sellerPub = this._sellerHtlcPubkeyCompressed();
-    if (!sellerPub || sellerPub.length !== 33) {
-      console.warn('[HUB] inventory HTLC skipped: no seller compressed pubkey from agent key.');
-      return items;
-    }
-
-    let lockBlocks = Number(obj.htlcLocktimeBlocks);
-    if (!Number.isFinite(lockBlocks) || lockBlocks <= 0) lockBlocks = 144;
-    lockBlocks = Math.min(Math.max(Math.round(lockBlocks), 36), 10000);
-
-    let height = 0;
-    try {
-      height = await bitcoin._makeRPCRequest('getblockcount', []);
-    } catch (e) {
-      console.warn('[HUB] inventory HTLC: getblockcount failed:', e && e.message ? e.message : e);
-      return items;
-    }
-    const refundHeight = height + lockBlocks;
-    const globalAmt = Number(obj.htlcAmountSats || 0);
-    const netName = bitcoin.network || 'regtest';
-
-    this._pruneInventoryHtlcSettlements();
-
-    const results = await Promise.all(items.map(async (meta) => {
-      if (!meta || !meta.id) return meta;
-      const amt = Number(meta.purchasePriceSats || globalAmt || 0);
-      if (!Number.isFinite(amt) || amt <= 0) return meta;
-
-      const docIdNorm = this._normalizeDocumentId(meta.id);
-      let raw;
-      try {
-        raw = this.fs.readFile(`documents/${docIdNorm}.json`);
-      } catch (e) {
-        return meta;
-      }
-      if (!raw) return meta;
-      let parsed;
-      try {
-        parsed = JSON.parse(raw);
-      } catch (e) {
-        return meta;
-      }
-      if (!parsed.contentBase64) return meta;
-      let contentBuffer;
-      try {
-        contentBuffer = Buffer.from(parsed.contentBase64, 'base64');
-      } catch (e) {
-        return meta;
-      }
-      const sizeErr = this._validateDocumentSize(contentBuffer);
-      if (sizeErr) return meta;
-
-      // Prefer content-key K (sealed priced docs); else DocumentPublish envelope hash (legacy).
-      let paymentHash;
-      let contentKey = null;
-      try {
-        contentKey = documentContentKey.readContentKey(this.fs, docIdNorm);
-        const resolved = documentPaymentHash.resolveDocumentContentHashHex({
-          documentId: docIdNorm,
-          parsed,
-          contentKey: contentKey || undefined,
-          sealed: !!(contentKey && documentContentKey.isSealedDocument(parsed))
-        });
-        paymentHash = Buffer.from(resolved.contentHashHex, 'hex');
-        meta.contentHash = resolved.contentHashHex;
-        meta.contentHashHex = resolved.contentHashHex;
-        meta.binding = resolved.binding;
-      } catch (e) {
-        console.warn('[HUB] inventory HTLC: payment hash resolve failed:', e && e.message ? e.message : e);
-        return meta;
-      }
-      if (!contentKey) {
-        console.warn('[HUB] inventory HTLC skipped: no content key to reveal for', docIdNorm);
-        return meta;
-      }
-      let built;
-      try {
-        built = new Htlc({
-          network: netName,
-          claimPubkey: sellerPub,
-          refundPubkey: buyerBuf,
-          paymentHash,
-          refundLocktime: refundHeight
-        });
-      } catch (err) {
-        console.error('[HUB] inventory HTLC build failed:', err);
-        return meta;
-      }
-
-      const settlementId = crypto.randomBytes(16).toString('hex');
-      const fundingHints = built.fundingHints({
-        amountSats: Math.round(amt),
-        label: `Fabric doc ${meta.id.slice(0, 12)}…`
-      });
-
-      this._inventoryHtlcById.set(settlementId, {
-        settlementId,
-        documentId: meta.id,
-        preimageHex: contentKey.toString('hex'),
-        paymentHashHex: paymentHash.toString('hex'),
-        paymentAddress: built.address,
-        amountSats: Math.round(amt),
-        requesterConnection: htlcDirectConn || null,
-        requesterFabricId: requesterFabricId || null,
-        relayReturnHop: relayReturnHop || null,
-        refundLockHeight: refundHeight,
-        quoteHeight: height,
-        createdAt: Date.now(),
-        status: 'AWAITING_FUNDING',
-        fundedTxid: null,
-        claimScriptHex: built.claimScript.toString('hex'),
-        refundScriptHex: built.refundScript.toString('hex'),
-        numsInternalPubkeyHex: TAPROOT_INTERNAL_NUMS.toString('hex'),
-        sellerPublicKeyHex: sellerPub.toString('hex')
-      });
-
-      return {
-        ...meta,
-        htlc: {
-          kind: 'P2TR_SCRIPT_PATH',
-          settlementId,
-          paymentAddress: built.address,
-          paymentHashHex: paymentHash.toString('hex'),
-          amountSats: Math.round(amt),
-          amountBtc: fundingHints.amountBtc,
-          bitcoinUri: fundingHints.bitcoinUri,
-          refundLockHeight: refundHeight,
-          locktimeDeltaBlocks: lockBlocks,
-          sellerPublicKeyHex: sellerPub.toString('hex'),
-          note: 'Fund this Taproot output for the agreed amount (BIP21 URI when supported). After confirmation the seller pushes ciphertext and reveals the AES decryption key (HTLC preimage) to the buyer. For priced sealed documents the preimage is the content key K. Buyer refund path: CLTV after refundLockHeight. See INVENTORY_HTLC_ONCHAIN.md.',
-          walletHint: 'Send to paymentAddress with at least amountSats; many wallets accept bitcoin: Taproot URIs. Fee is separate from invoice amount.'
-        }
-      };
-    }));
-    if (results.some((item) => item && item.htlc)) {
-      this._pruneInventoryHtlcSettlements();
-      this._persistInventoryHtlcSettlements();
-    }
-    return results;
-  }
-
-  async _confirmInventoryHtlcPayment (body = {}) {
-    const settlementId = String(body.settlementId || '').trim();
-    // Every result names the settlement it answers, so a page shows only its own.
-    const _htlcResult = (obj) => Object.assign({ type: 'ConfirmInventoryHtlcPaymentResult' }, settlementId ? { settlementId } : {}, obj);
-
-    const txid = String(body.txid || '').trim();
-    if (!settlementId || !txid) {
-      return _htlcResult({ status: 'error', message: 'settlementId and txid are required.' });
-    }
-
-    this._loadInventoryHtlcSettlements();
-    const s = this._inventoryHtlcById.get(settlementId);
-    if (!s) return _htlcResult({ status: 'error', message: 'Unknown or expired HTLC settlement.' });
-    if (s.status === 'COMPLETED') {
-      return _htlcResult({
-        status: 'success',
-        message: 'Already completed.',
-        documentId: s.documentId,
-        settlementId,
-        txid: s.fundedTxid,
-        keyRevealed: true
-      });
-    }
-
-    const bitcoin = this._getBitcoinService();
-    if (!bitcoin) return _htlcResult({ status: 'error', message: 'Bitcoin service unavailable.' });
-
-    // Delivering this late hands the buyer the file with time to refund before the claim confirms.
-    let tip;
-    try {
-      tip = Number(await bitcoin._makeRPCRequest('getblockcount', []));
-    } catch (e) {
-      return _htlcResult({ status: 'error', message: `getblockcount failed: ${e && e.message ? e.message : e}` });
-    }
-    if (!Number.isFinite(tip) || tip >= Number(s.refundLockHeight) - INVENTORY_HTLC_CLAIM_MARGIN_BLOCKS) {
-      return _htlcResult({
-        status: 'error',
-        message: `Too close to the refund lock (block ${s.refundLockHeight}, tip ${tip}) to claim in time; not delivering. The buyer can refund after the lock.`,
-        settlementId,
-        documentId: s.documentId
-      });
-    }
-
-    const newFunding = s.status !== 'FUNDED_PENDING_SEND' || s.fundedTxid !== txid;
-    if (newFunding) {
-      // Quotes for one document at one lock height share an address; one coin pays for one sale.
-      for (const other of this._inventoryHtlcById.values()) {
-        if (other && other !== s && other.fundedTxid === txid && other.paymentAddress === s.paymentAddress) {
-          return _htlcResult({ status: 'error', message: 'That payment already paid for another settlement.', settlementId, documentId: s.documentId });
-        }
-      }
-    }
-    // Checked every time: a recorded payment may since have been replaced, or gained confirmations.
-    // A payment out of the mempool is looked for block by block; for one already recorded, only the
-    // blocks since the last check (each new block retries it, and a replaced one never turns up).
-    const quoteFloor = Number.isFinite(Number(s.quoteHeight)) ? Number(s.quoteHeight) : Number(s.refundLockHeight) - 144;
-    const scannedTo = Number(s.paymentScannedHeight);
-    const fromHeight = !newFunding && Number.isFinite(scannedTo) ? Math.max(quoteFloor, scannedTo - 1) : quoteFloor;
-    const paid = await this._l1PaymentVerificationDetail(bitcoin, txid, s.paymentAddress, s.amountSats, { fromHeight });
-    if (!newFunding || paid.verified) s.paymentScannedHeight = tip;
-    if (!paid.verified) {
-      return _htlcResult({
-        status: 'error',
-        message: 'Transaction does not pay the HTLC address for at least the invoice amount (or tx not visible).'
-      });
-    }
-    if (newFunding) {
-      s.status = 'FUNDED_PENDING_SEND';
-      s.fundedTxid = txid;
-      // A pruned node without txindex can't fetch the funding tx once it confirms; keep it for the claim.
-      if (paid.hex) s.fundedTxHex = paid.hex;
-      this._persistInventoryHtlcSettlements();
-      try {
-        this._mergePersistedTxLabel(txid, 'inventory_htlc', { documentId: s.documentId, settlementId, phase: 'fund' });
-      } catch (_) {}
-    }
-
-    const required = this._documentMinPaymentConfirmations();
-    const confirmations = Number(paid.confirmations) || 0;
-    if (confirmations < required) {
-      return _htlcResult({
-        status: 'pending',
-        message: `Payment seen; delivering after ${required} confirmation${required === 1 ? '' : 's'}.`,
-        confirmations,
-        required,
-        settlementId,
-        documentId: s.documentId,
-        txid,
-        retryWithSameTxid: true
-      });
-    }
-
-    let addr = null;
-    if (s.requesterConnection && this.agent.connections[s.requesterConnection]) {
-      addr = s.requesterConnection;
-    }
-    if (!addr && s.requesterFabricId) {
-      addr = this._resolvePeerAddress(s.requesterFabricId);
-    }
-    let fileRelayMeta = null;
-    if (!addr || !this.agent.connections[addr]) {
-      if (
-        s.relayReturnHop && this.agent.connections[s.relayReturnHop] &&
-        s.requesterFabricId
-      ) {
-        addr = s.relayReturnHop;
-        fileRelayMeta = {
-          deliveryFabricId: s.requesterFabricId,
-          fileRelayTtl: INVENTORY_FILE_RELAY_TTL
-        };
-      }
-    }
-
-    if (!addr || !this.agent.connections[addr]) {
-      return _htlcResult({
-        status: 'error',
-        message: 'Payment verified, but the buyer peer is not connected. Reconnect the same peer (or ensure the relay is online), then call ConfirmInventoryHtlcPayment again with the same txid.',
-        funded: true,
-        settlementId,
-        documentId: s.documentId
-      });
-    }
-
-    // The block hook and a buyer's own confirm can arrive together; send once.
-    if (!this._inventoryHtlcSending) this._inventoryHtlcSending = new Set();
-    if (this._inventoryHtlcSending.has(settlementId)) {
-      return _htlcResult({ status: 'pending', message: 'Delivery already in progress.', confirmations, required, settlementId, documentId: s.documentId, txid, retryWithSameTxid: true });
-    }
-    this._inventoryHtlcSending.add(settlementId);
-    let sendRes;
-    try {
-      sendRes = await this._sendDocumentToPeerAddress(addr, s.documentId, fileRelayMeta, {
-        preimage32: Buffer.from(s.preimageHex, 'hex')
-      });
-    } finally {
-      this._inventoryHtlcSending.delete(settlementId);
-    }
-    if (!sendRes || sendRes.status !== 'success') {
-      return _htlcResult({
-        status: 'error',
-        message: (sendRes && sendRes.message) || 'Failed to send document after payment.',
-        funded: true,
-        settlementId,
-        retryWithSameTxid: true
-      });
-    }
-
-    // Reveal K to the buyer on a separate message (not inside relayed file chunks).
-    try {
-      this._sendHtlcKeyRevealToPeer(addr, {
-        settlementId,
-        documentId: s.documentId,
-        preimageHex: s.preimageHex,
-        paymentHashHex: s.paymentHashHex
-      }, fileRelayMeta);
-    } catch (revealErr) {
-      console.warn('[HUB] HTLC_KEY_REVEAL send failed:', revealErr && revealErr.message ? revealErr.message : revealErr);
-    }
-
-    s.status = 'COMPLETED';
-    this._persistInventoryHtlcSettlements();
-    console.debug('[HUB] INVENTORY HTLC phase 2: sent document + key reveal', s.documentId, 'to', addr, 'txid', txid);
-    setImmediate(() => this._claimDeliveredInventoryHtlcs().catch(() => {}));
-    return _htlcResult({ status: 'success', settlementId, documentId: s.documentId, txid, keyRevealed: true });
-  }
-
-  /**
-   * Admin-only: preimage + scripts for seller on-chain claim tooling (see INVENTORY_HTLC_ONCHAIN.md).
-   * @param {Object} body - { settlementId, adminToken|token }
-   */
-  _getInventoryHtlcSellerReveal (body = {}) {
-    const token = body.adminToken || body.token;
-    const deny = (msg) => ({
-      type: 'GetInventoryHtlcSellerRevealResult',
-      status: 'error',
-      message: msg
-    });
-    if (!this.setup.verifyAdminToken(token)) return deny('Admin token required.');
-    const settlementId = String(body.settlementId || '').trim();
-    if (!settlementId) return deny('settlementId is required.');
-    this._loadInventoryHtlcSettlements();
-    const s = this._inventoryHtlcById.get(settlementId);
-    if (!s) return deny('Unknown or expired HTLC settlement.');
-    return {
-      type: 'GetInventoryHtlcSellerRevealResult',
-      status: 'success',
-      settlementId,
-      documentId: s.documentId,
-      preimageHex: s.preimageHex,
-      paymentHashHex: s.paymentHashHex,
-      paymentAddress: s.paymentAddress,
-      amountSats: s.amountSats,
-      refundLockHeight: s.refundLockHeight,
-      claimScriptHex: s.claimScriptHex,
-      refundScriptHex: s.refundScriptHex,
-      numsInternalPubkeyHex: s.numsInternalPubkeyHex,
-      sellerPublicKeyHex: s.sellerPublicKeyHex,
-      htlcStatus: s.status,
-      fundedTxid: s.fundedTxid || undefined,
-      claimTxid: s.claimTxid || undefined,
-      relayReturnHop: s.relayReturnHop || undefined,
-      requesterFabricId: s.requesterFabricId || undefined
-    };
-  }
-
-  /**
-   * Admin-only: build, sign (hub Fabric identity key), and broadcast seller claim for a funded inventory HTLC.
-   * Params: { settlementId, adminToken|token, toAddress?, destinationAddress?, feeSats? }
-   */
-  async _claimInventoryHtlcOnChain (body = {}) {
-    const deny = (msg) => ({
-      type: 'ClaimInventoryHtlcOnChainResult',
-      status: 'error',
-      message: msg
-    });
-    const token = body.adminToken || body.token;
-    if (!this.setup.verifyAdminToken(token)) return deny('Admin token required.');
-    return this._claimInventoryHtlcSettlement(body);
-  }
-
-  /**
-   * Deliver sales whose payment was seen before it had the confirmations it needs
-   * (`documents.minPaymentConfirmations`). Runs on each new block; a sale whose buyer
-   * isn't connected waits for the next one, and one too close to its refund lock
-   * stays undelivered so the buyer refunds.
-   * @returns {Promise<Object[]>} the confirm result per settlement tried
-   */
-  async _deliverConfirmedHtlcPayments () {
-    if (this._inventoryHtlcDelivering) return [];
-    this._inventoryHtlcDelivering = true;
-    const results = [];
-    try {
-      this._loadInventoryHtlcSettlements();
-      for (const s of [...this._inventoryHtlcById.values()]) {
-        if (!s || s.status !== 'FUNDED_PENDING_SEND' || !s.fundedTxid) continue;
-        let r;
-        try {
-          r = await this._confirmInventoryHtlcPayment({ settlementId: s.settlementId, txid: s.fundedTxid });
-        } catch (e) {
-          r = { status: 'error', settlementId: s.settlementId, message: e && e.message ? e.message : String(e) };
-        }
-        results.push(r);
-        if (r && r.status === 'success') {
-          console.debug('[HUB] INVENTORY HTLC delivered after confirmation:', s.settlementId, s.documentId);
-        }
-      }
-    } finally {
-      this._inventoryHtlcDelivering = false;
-    }
-    return results;
-  }
-
-  /**
-   * Claim every delivered sale not yet claimed. A settlement whose coin is gone
-   * (the buyer refunded) or that keeps failing is left for the operator.
-   * @returns {Promise<object[]>} claim results
-   */
-  async _claimDeliveredInventoryHtlcs () {
-    if (this._inventoryHtlcClaiming) return [];
-    this._inventoryHtlcClaiming = true;
-    const results = [];
-    try {
-      this._loadInventoryHtlcSettlements();
-      for (const s of [...this._inventoryHtlcById.values()]) {
-        if (!s || !s.claimTxid || !s.claimTxHex || !s.claimToWallet || s.claimConfirmed || s.claimAbandoned) continue;
-        try {
-          await this._recheckInventoryHtlcClaim(s);
-        } catch (e) {
-          console.warn('[HUB] INVENTORY HTLC claim recheck failed:', s.settlementId, e && e.message ? e.message : e);
-        }
-      }
-      for (const s of [...this._inventoryHtlcById.values()]) {
-        if (!s || s.status !== 'COMPLETED' || !s.fundedTxid || s.claimTxid || s.claimAbandoned) continue;
-        const r = await this._claimInventoryHtlcSettlement({ settlementId: s.settlementId });
-        results.push(r);
-        if (r.status === 'success') continue;
-        s.claimAttempts = (Number(s.claimAttempts) || 0) + 1;
-        s.claimError = String(r.message || '').slice(0, 200);
-        if (/missingorspent|already spent|no usable|does not match/i.test(s.claimError) || s.claimAttempts >= INVENTORY_HTLC_CLAIM_ATTEMPTS) {
-          s.claimAbandoned = true;
-          console.warn('[HUB] INVENTORY HTLC claim given up:', s.settlementId, s.claimError);
-        }
-        this._persistInventoryHtlcSettlements();
-      }
-    } finally {
-      this._inventoryHtlcClaiming = false;
-    }
-    return results;
-  }
-
-  /**
-   * A new wallet address for an inventory HTLC claim or refund: Taproot, else
-   * segwit, else whatever the Bitcoin service gives. Sales are often a few
-   * thousand sats, and a legacy input can cost more than that to spend.
-   * @private
-   */
-  async _inventoryHtlcPayoutAddress (bitcoin) {
-    if (bitcoin && typeof bitcoin._makeWalletRequest === 'function') {
-      if (typeof bitcoin._loadWallet === 'function') {
-        try { await bitcoin._loadWallet(bitcoin.walletName); } catch (_) {}
-      }
-      for (const type of ['bech32m', 'bech32']) {
-        try {
-          const address = await bitcoin._makeWalletRequest('getnewaddress', ['', type], bitcoin.walletName);
-          if (typeof address === 'string' && address) return address;
-        } catch (_) {}
-      }
-    }
-    return bitcoin.getUnusedAddress();
-  }
-
-  /**
-   * Fee for an inventory HTLC claim: the node's estimate for confirming well
-   * before the refund lock (a shorter target as the lock nears), at least
-   * 1 sat/vB and at most the sale less dust. Without an estimate (regtest),
-   * up to 1,000 sats.
-   * @param {object} bitcoin Bitcoin service
-   * @param {object} s settlement
-   * @param {object} [opts] `{ atLeast }` sats, for a replacement
-   * @private
-   */
-  async _inventoryHtlcClaimFeeSats (bitcoin, s, opts = {}) {
-    const amount = Number(s.amountSats) || 0;
-    const ceiling = Math.max(HTLC_CLAIM_VBYTES, amount - BITCOIN_DUST_SATS);
-    let fee = Math.min(1000, ceiling);
-    try {
-      const tip = Number(await bitcoin._makeRPCRequest('getblockcount', []));
-      const left = Number(s.refundLockHeight) - tip;
-      const target = Math.max(2, Math.min(72, Math.floor(left / 3)));
-      const estimate = await bitcoin._makeRPCRequest('estimatesmartfee', [target]);
-      const btcPerKvB = estimate && Number(estimate.feerate);
-      if (btcPerKvB > 0) fee = Math.ceil(Math.round(btcPerKvB * 1e8) * HTLC_CLAIM_VBYTES / 1000);
-    } catch (_) {}
-    if (opts.atLeast) fee = Math.max(fee, Number(opts.atLeast));
-    return Math.max(HTLC_CLAIM_VBYTES, Math.min(ceiling, fee));
-  }
-
-  /**
-   * Follow a claim paid to this Hub's wallet until it confirms: rebroadcast it
-   * when it drops out of the mempool (or build it again at today's fee when
-   * that fails), replace it with a higher fee near the refund lock, and give
-   * the sale up when the buyer's refund took the coin.
-   * @param {object} s settlement with `claimTxid` and `claimTxHex`
-   * @returns {Promise<string|null>} what happened, or null when it can't tell
-   * @private
-   */
-  async _recheckInventoryHtlcClaim (s) {
-    const bitcoin = this._getBitcoinService();
-    if (!bitcoin || typeof bitcoin._makeWalletRequest !== 'function') return null;
-    const confirmations = async (txid) => {
-      try {
-        const tx = await bitcoin._makeWalletRequest('gettransaction', [txid], bitcoin.walletName);
-        return Number(tx && tx.confirmations);
-      } catch (_) {
-        return null;
-      }
-    };
-    const save = () => this._persistInventoryHtlcSettlements();
-    const conf = await confirmations(s.claimTxid);
-    if (conf == null || !Number.isFinite(conf)) return null;
-    if (conf > 0) {
-      s.claimConfirmed = true;
-      save();
-      return 'confirmed';
-    }
-    if (conf < 0) {
-      for (const earlier of s.claimTxidsEarlier || []) {
-        if ((await confirmations(earlier)) > 0) {
-          s.claimTxidsEarlier = [s.claimTxid].concat(s.claimTxidsEarlier.filter((t) => t !== earlier));
-          s.claimTxid = earlier;
-          s.claimConfirmed = true;
-          save();
-          return 'confirmed';
-        }
-      }
-      s.claimAbandoned = true;
-      s.claimError = 'The claim conflicts with another spend of the coin (the buyer refunded).';
-      save();
-      return 'conflicted';
-    }
-    let inMempool = true;
-    try {
-      await bitcoin._makeRPCRequest('getmempoolentry', [s.claimTxid]);
-    } catch (e) {
-      if (!/not in mempool/i.test(String(e && e.message))) return null;
-      inMempool = false;
-    }
-    if (!inMempool) {
-      try {
-        await bitcoin._makeRPCRequest('sendrawtransaction', [s.claimTxHex]);
-        return 'rebroadcast';
-      } catch (_) {
-        const r = await this._claimInventoryHtlcSettlement({ settlementId: s.settlementId, replace: true });
-        if (r.status === 'success') return 'reclaimed';
-        if (/missingorspent|already spent/i.test(String(r.message || ''))) {
-          s.claimAbandoned = true;
-          s.claimError = String(r.message).slice(0, 200);
-          save();
-          return 'conflicted';
-        }
-        return null;
-      }
-    }
-    const tip = Number(await bitcoin._makeRPCRequest('getblockcount', []).catch(() => NaN));
-    if (!Number.isFinite(tip) || Number(s.refundLockHeight) - tip > INVENTORY_HTLC_CLAIM_BUMP_BLOCKS) return 'waiting';
-    if (s.claimBumpHeight === tip) return 'waiting';
-    const was = Number(s.claimFeeSats) || 0;
-    const feeSats = await this._inventoryHtlcClaimFeeSats(bitcoin, s, { atLeast: was * 2 + HTLC_CLAIM_VBYTES });
-    s.claimBumpHeight = tip;
-    save();
-    if (feeSats <= was) return 'waiting';
-    const r = await this._claimInventoryHtlcSettlement({ settlementId: s.settlementId, feeSats, replace: true });
-    return r.status === 'success' ? 'bumped' : null;
-  }
-
-  /**
-   * One claim per settlement at a time: a second caller (the operator while the
-   * Hub claims on its own) gets the result of the claim in flight.
-   * @private
-   */
-  _claimInventoryHtlcSettlement (body = {}) {
-    const settlementId = String(body.settlementId || '').trim();
-    if (!this._inventoryHtlcClaimsInFlight) this._inventoryHtlcClaimsInFlight = new Map();
-    const inFlight = this._inventoryHtlcClaimsInFlight.get(settlementId);
-    if (settlementId && inFlight) return inFlight;
-    const claim = this._claimInventoryHtlcSettlementNow(body).finally(() => {
-      this._inventoryHtlcClaimsInFlight.delete(settlementId);
-    });
-    if (settlementId) this._inventoryHtlcClaimsInFlight.set(settlementId, claim);
-    return claim;
-  }
-
-  /** @private */
-  async _claimInventoryHtlcSettlementNow (body = {}) {
-    const deny = (msg) => ({
-      type: 'ClaimInventoryHtlcOnChainResult',
-      status: 'error',
-      message: msg
-    });
-    const settlementId = String(body.settlementId || '').trim();
-    if (!settlementId) return deny('settlementId is required.');
-    this._loadInventoryHtlcSettlements();
-    const s = this._inventoryHtlcById.get(settlementId);
-    if (!s) return deny('Unknown or expired HTLC settlement.');
-    if (!s.fundedTxid) return deny('No fundedTxid; verify payment with ConfirmInventoryHtlcPayment first.');
-    if (s.claimTxid && !body.replace) {
-      return { type: 'ClaimInventoryHtlcOnChainResult', status: 'success', message: 'Already claimed.', settlementId, claimTxid: s.claimTxid, fundedTxid: s.fundedTxid };
-    }
-    const bitcoin = this._getBitcoinService();
-    if (!bitcoin) return deny('Bitcoin service unavailable.');
-    const key = this.agent && this.agent.key;
-    const priv = key && key.keypair && typeof key.keypair.getPrivate === 'function'
-      ? key.keypair.getPrivate('bytes')
-      : null;
-    if (!priv || !Buffer.isBuffer(priv) || priv.length !== 32) {
-      return deny('Hub identity key has no usable secp256k1 private key for signing.');
-    }
-    const sellerHex = this._sellerHtlcPubkeyCompressed();
-    if (!sellerHex) return deny('Could not derive seller pubkey from hub key.');
-    try {
-      const ecpairMod = require('ecpair');
-      const ECPairFactory = typeof ecpairMod === 'function' ? ecpairMod : (ecpairMod.default || ecpairMod.ECPairFactory);
-      const ecc = require('@fabric/core/types/ecc');
-      const kp = ECPairFactory(ecc).fromPrivateKey(priv);
-      if (Buffer.compare(kp.publicKey, sellerHex) !== 0) {
-        return deny('Hub key does not match settlement sellerPublicKeyHex; refusing to sign.');
-      }
-    } catch (e) {
-      return deny(e && e.message ? e.message : 'Key check failed.');
-    }
-    let rawHex = s.fundedTxHex || null;
-    if (!rawHex) {
-      try {
-        rawHex = await bitcoin._makeRPCRequest('getrawtransaction', [s.fundedTxid, false]);
-      } catch (e) {
-        return deny(e && e.message ? e.message : 'getrawtransaction failed.');
-      }
-    }
-    const givenDest = String(body.toAddress || body.destinationAddress || '').trim();
-    const dest = givenDest || await this._inventoryHtlcPayoutAddress(bitcoin);
-    let tip = null;
-    let confirmations = 0;
-    try {
-      const verbose = await bitcoin._makeRPCRequest('getrawtransaction', [s.fundedTxid, true]);
-      confirmations = Number(verbose && verbose.confirmations) || 0;
-      tip = Number(await bitcoin._makeRPCRequest('getblockcount', []));
-    } catch (e) {
-      return deny(e && e.message ? e.message : 'could not read funding confirmations');
-    }
-    const HtlcGate = require('@fabric/core/types/htlc');
-    const refusal = HtlcGate.claimRefusal({
-      tipHeight: tip,
-      refundLocktime: s.refundLockHeight,
-      confirmations
-    });
-    if (refusal) return deny(refusal);
-    const feeSats = Number(body.feeSats) || await this._inventoryHtlcClaimFeeSats(bitcoin, s);
-    const claimScript = Buffer.from(s.claimScriptHex, 'hex');
-    const refundScript = Buffer.from(s.refundScriptHex, 'hex');
-    const preimage = Buffer.from(s.preimageHex, 'hex');
-    let bundle;
-    try {
-      bundle = Htlc.prepareClaimPsbt({
-        networkName: bitcoin.network || 'regtest',
-        fundedTxHex: rawHex,
-        paymentAddress: s.paymentAddress,
-        claimScript,
-        refundScript,
-        preimage32: preimage,
-        destinationAddress: dest,
-        feeSats,
-        tipHeight: tip,
-        confirmations,
-        refundLocktimeHeight: s.refundLockHeight
-      });
-    } catch (e) {
-      return deny(e && e.message ? e.message : 'Failed to build claim transaction.');
-    }
-    let txHex;
-    try {
-      ({ txHex } = Htlc.signClaim(bundle, priv));
-    } catch (e) {
-      return deny(e && e.message ? e.message : 'Failed to sign claim transaction.');
-    }
-    let claimTxid;
-    try {
-      claimTxid = await bitcoin._makeRPCRequest('sendrawtransaction', [txHex]);
-    } catch (e) {
-      return deny(e && e.message ? e.message : 'sendrawtransaction failed.');
-    }
-    if (s.claimTxid && s.claimTxid !== claimTxid) {
-      s.claimTxidsEarlier = [s.claimTxid].concat(s.claimTxidsEarlier || []).slice(0, 8);
-    }
-    s.claimTxid = claimTxid;
-    s.claimTxHex = txHex;
-    s.claimFeeSats = bundle.fee;
-    s.claimToWallet = !givenDest;
-    this._persistInventoryHtlcSettlements();
-    try {
-      this._mergePersistedTxLabel(claimTxid, 'inventory_htlc_claim', { documentId: s.documentId, settlementId, phase: 'seller_claim' });
-    } catch (_) {}
-    console.debug('[HUB] INVENTORY HTLC seller claim broadcast', settlementId, claimTxid);
-    return {
-      type: 'ClaimInventoryHtlcOnChainResult',
-      status: 'success',
-      settlementId,
-      claimTxid,
-      fundedTxid: s.fundedTxid,
-      toAddress: dest,
-      feeSats: bundle.fee,
-      destSats: bundle.destSats
     };
   }
 
@@ -9279,7 +8624,10 @@ class Hub extends Service {
       const unp = this._unpublishDocument(id);
       if (!unp.ok) continue;
       try {
-        if (this.fs && typeof this.fs.delete === 'function') this.fs.delete(`documents/${id}.json`);
+        if (this.fs && typeof this.fs.delete === 'function') {
+          this.fs.delete(`documents/${id}.json`);
+          this.fs.delete(hubSealedDocument.keysPath(id));
+        }
       } catch (e) {
         console.warn('[HUB:BITCOIN] prune doc file delete:', id, e && e.message ? e.message : e);
       }
@@ -9582,8 +8930,9 @@ class Hub extends Service {
         }
       }
 
-      this._deliverConfirmedHtlcPayments().catch((deliverErr) => {
-        console.warn('[HUB] INVENTORY HTLC block delivery:', deliverErr && deliverErr.message ? deliverErr.message : deliverErr);
+      if (Number.isFinite(blockPayload.height)) this._refreshDocumentExchangeLocktime(blockPayload.height);
+      this._tickDocumentExchanges().catch((exchangeErr) => {
+        console.warn('[HUB:EXCHANGE] block tick:', exchangeErr && exchangeErr.message ? exchangeErr.message : exchangeErr);
       });
 
       if (this.beacon && this.beacon.state && this.beacon.state.status === 'RUNNING') {
@@ -9820,24 +9169,34 @@ class Hub extends Service {
         edited: now
       };
       try {
-        await this.fs.publish(`documents/${id}.json`, {
-          ...meta,
-          contentBase64: buffer.toString('base64')
-        });
+        const body = { ...meta, contentBase64: buffer.toString('base64') };
+        if (Number(catalog.purchasePriceSats) > 0) {
+          ({ parsed } = await this._sealDocumentForPricedPublish(id, body));
+        } else {
+          await this.fs.publish(`documents/${id}.json`, body);
+          parsed = meta;
+        }
       } catch (e) {
         console.error(`[HUB:BITCOIN] ${label} persist failed:`, e && e.message ? e.message : e);
         return;
       }
-      this._state.documents[id] = { ...meta };
+      this._state.documents[id] = { ...meta, size: parsed.size, ...(parsed.encryption ? { encryption: parsed.encryption, sealedAt: parsed.sealedAt } : {}) };
       this._refreshChainState(tag);
       // Single activity: `Add` to the documents collection below (avoids paired Create+Add rows).
-      parsed = meta;
     } else {
       try {
         parsed = JSON.parse(existingRaw);
       } catch (e) {
         console.error(`[HUB:BITCOIN] ${label} corrupt:`, id, e && e.message ? e.message : e);
         return;
+      }
+      if (Number(catalog.purchasePriceSats) > 0) {
+        try {
+          ({ parsed } = await this._sealDocumentForPricedPublish(id, parsed));
+        } catch (e) {
+          console.error(`[HUB:BITCOIN] ${label} seal failed:`, id, e && e.message ? e.message : e);
+          return;
+        }
       }
       if (!this._state.documents[id]) {
         this._state.documents[id] = {
@@ -9846,6 +9205,7 @@ class Hub extends Service {
           name: parsed.name || name,
           mime: parsed.mime || mime,
           size: parsed.size != null ? parsed.size : buffer.length,
+          ...(parsed.encryption ? { encryption: parsed.encryption, sealedAt: parsed.sealedAt } : {}),
           created: parsed.created || now,
           lineage: parsed.lineage || id,
           parent: parsed.parent || null,
@@ -9981,23 +9341,33 @@ class Hub extends Service {
           edited: now
         };
         try {
-          await this.fs.publish(`documents/${id}.json`, {
-            ...meta,
-            contentBase64: buffer.toString('base64')
-          });
+          const body = { ...meta, contentBase64: buffer.toString('base64') };
+          if (Number(txPriceSats) > 0) {
+            ({ parsed } = await this._sealDocumentForPricedPublish(id, body));
+          } else {
+            await this.fs.publish(`documents/${id}.json`, body);
+            parsed = meta;
+          }
         } catch (e) {
           console.error('[HUB:BITCOIN] tx document persist failed:', e && e.message ? e.message : e);
           continue;
         }
-        this._state.documents[id] = { ...meta };
+        this._state.documents[id] = { ...meta, size: parsed.size, ...(parsed.encryption ? { encryption: parsed.encryption, sealedAt: parsed.sealedAt } : {}) };
         this._refreshChainState('bitcoin-tx-document');
-        parsed = meta;
       } else {
         try {
           parsed = JSON.parse(existingRaw);
         } catch (e) {
           console.error('[HUB:BITCOIN] tx document corrupt:', id, e && e.message ? e.message : e);
           continue;
+        }
+        if (Number(txPriceSats) > 0) {
+          try {
+            ({ parsed } = await this._sealDocumentForPricedPublish(id, parsed));
+          } catch (e) {
+            console.error(`[HUB:BITCOIN] tx document seal failed:`, id, e && e.message ? e.message : e);
+            continue;
+          }
         }
         if (!this._state.documents[id]) {
           this._state.documents[id] = {
@@ -10006,6 +9376,7 @@ class Hub extends Service {
             name: parsed.name || name,
             mime: parsed.mime || mime,
             size: parsed.size != null ? parsed.size : buffer.length,
+            ...(parsed.encryption ? { encryption: parsed.encryption, sealedAt: parsed.sealedAt } : {}),
             created: parsed.created || now,
             lineage: parsed.lineage || id,
             parent: parsed.parent || null,
@@ -10549,6 +9920,21 @@ class Hub extends Service {
       return false;
     }
     return true;
+  }
+
+  /**
+   * Bitcoin and Lightning presence for setup. Downstream apps append their own rows.
+   * @returns {Promise<object[]>}
+   */
+  async collectSystemChecks () {
+    return collectHubSystemChecks(getManagedBinariesStatus());
+  }
+
+  _handleSetupChecksRequest (req, res) {
+    return this.http.jsonOrShell(req, res, async () => {
+      const checks = await this.collectSystemChecks();
+      return res.status(200).json({ checks });
+    });
   }
 
   _handleManagedBinariesGetRequest (req, res) {
@@ -15523,9 +14909,22 @@ class Hub extends Service {
       }
 
       if (this.market && !(this.settings.market && this.settings.market.enable === false)) {
+        // A channel HTLC is fulfilled with the secret of the document exchange it pays.
+        this.market.settings.channels = Object.assign({}, this.market.settings.channels, {
+          preimageFor: (paymentHashHex, htlc) => this.agent.documentExchangePreimage(
+            paymentHashHex,
+            htlc && htlc.amountSats != null ? { amountSats: Number(htlc.amountSats) } : {}
+          )
+        });
+        this.market.on('documentAssembled', (ev) => {
+          this._storeBoughtDocument(ev).catch((err) => {
+            console.warn('[HUB:EXCHANGE] could not store a bought document:', err && err.message ? err.message : err);
+          });
+        });
         this.market.attach({ hub: this, fs: this.fs, key: this._fabricKey });
         await this.market.start();
       }
+      this._startDocumentExchanges();
       this._loadWatchtower();
 
       if (this.challenge && this.settings.challenge && this.settings.challenge.enable !== false) {
@@ -15887,6 +15286,7 @@ class Hub extends Service {
       this.http._addRoute('POST', '/settings/self-destruct', this._handleSettingsSelfDestructRequest.bind(this));
       this.http._addRoute('GET', '/settings/:name', this._handleSettingsGetRequest.bind(this));
       this.http._addRoute('PUT', '/settings/:name', this._handleSettingsPutRequest.bind(this));
+      this.http._addRoute('GET', '/services/setup/checks', this._handleSetupChecksRequest.bind(this));
       this.http._addRoute('GET', '/services/binaries', this._handleManagedBinariesGetRequest.bind(this));
       this.http._addRoute('POST', '/services/binaries', this._handleManagedBinariesInstallRequest.bind(this));
       this.http._addRoute('POST', '/services/binaries/check', this._handleManagedBinariesCheckRequest.bind(this));
@@ -15970,39 +15370,18 @@ class Hub extends Service {
         };
       });
 
-      this.http._registerMethod('ConfirmInventoryHtlcPayment', async (...params) => {
+      // Seller side of document exchanges: unfinished exchanges and HTLC claims (admin).
+      this.http._registerMethod('ListDocumentExchanges', (...params) => {
         const body = params[0] || {};
-        return this._confirmInventoryHtlcPayment(body);
-      });
-
-      this.http._registerMethod('GetInventoryHtlcSellerReveal', (...params) => {
-        const body = params[0] || {};
-        return this._getInventoryHtlcSellerReveal(body);
-      });
-
-      this.http._registerMethod('ClaimInventoryHtlcOnChain', async (...params) => {
-        const body = params[0] || {};
-        return this._claimInventoryHtlcOnChain(body);
-      });
-
-      this.http._registerMethod('OpenPurchasedDocument', async (...params) => {
-        const body = params[0] || {};
-        return this._openPurchasedDocument(body);
-      });
-
-      this.http._registerMethod('PayInventoryHtlc', async (...params) => {
-        const body = params[0] || {};
-        return this._payInventoryHtlc(body);
-      });
-
-      this.http._registerMethod('RefundInventoryHtlc', async (...params) => {
-        const body = params[0] || {};
-        return this._refundInventoryHtlc(body);
-      });
-
-      this.http._registerMethod('ListInventoryPurchases', (...params) => {
-        const body = params[0] || {};
-        return this._listInventoryPurchases(body);
+        if (!this.setup.verifyAdminToken(body.adminToken || body.token)) {
+          return { type: 'ListDocumentExchangesResult', status: 'error', message: 'Admin token required.' };
+        }
+        const exchanges = this.agent && typeof this.agent.listDocumentExchanges === 'function' ? this.agent.listDocumentExchanges() : [];
+        const claims = [...this._documentExchangeClaims().values()].map((c) => {
+          const { preimageHex, claimTxHex, fundedTxHex, ...view } = c;
+          return view;
+        });
+        return { type: 'ListDocumentExchangesResult', status: 'success', exchanges, claims };
       });
 
       this.http._registerMethod('BuildDocumentOfferEscrow', (...params) => {
@@ -16368,7 +15747,8 @@ class Hub extends Service {
 
       // Request a peer's inventory (e.g., list of documents) using FABRIC_DOCUMENT_OFFER (legacy: INVENTORY_REQUEST).
       // Params: (idOrAddress, kind = 'documents', options?)
-      // options: { buyerRefundPublicKey?, htlcLocktimeBlocks?, htlcAmountSats?, inventoryTarget?, inventoryRelayTtl? }
+      // options: { inventoryTarget?, inventoryRelayTtl? } — priced documents are bought through a
+      // document exchange (market agent `POST /services/market/agent/wants`), not from this reply.
       // — `inventoryTarget` = Fabric id of the seller when `idOrAddress` is a relay (next hop) only.
       // — `inventoryRelayTtl` caps hops (default 6, max 16); each relay decrements.
       this.http._registerMethod('RequestPeerInventory', (...params) => {
@@ -16405,16 +15785,7 @@ class Hub extends Service {
             object: {
               kind: kind || 'documents',
               created: Date.now(),
-              inventoryRelayTtl: relayTtl,
-              ...(options.buyerRefundPublicKey
-                ? { buyerRefundPublicKey: String(options.buyerRefundPublicKey).trim() }
-                : {}),
-              ...(Number(options.htlcLocktimeBlocks) > 0
-                ? { htlcLocktimeBlocks: Math.min(10000, Math.round(Number(options.htlcLocktimeBlocks))) }
-                : {}),
-              ...(Number(options.htlcAmountSats) > 0
-                ? { htlcAmountSats: Math.round(Number(options.htlcAmountSats)) }
-                : {})
+              inventoryRelayTtl: relayTtl
             },
             target: payloadTarget
           };
@@ -16447,12 +15818,16 @@ class Hub extends Service {
             const raw = storedId ? this.fs.readFile(`documents/${storedId}.json`) : null;
             if (!raw) return { status: 'error', message: 'document not found' };
             doc = JSON.parse(raw);
-            if (documentContentKey.isSealedDocument(doc) || doc.htlcFileV1) {
+            if (documentContentKey.isSealedDocument(doc)) {
               const opts = params[2] || docParam || {};
               const token = opts && typeof opts === 'object' ? (opts.adminToken || opts.token) : null;
               if (!(token && this.setup && this.setup.verifyAdminToken(token))) {
-                return { status: 'error', message: 'Admin token required to send a sealed or bought document.' };
+                return { status: 'error', message: 'Admin token required to send a sealed document.' };
               }
+              // The operator gives this peer a copy: send the plaintext.
+              const plain = this._openSealedDocument(storedId, doc);
+              const { encryption, parts, sealedAt, ...rest } = doc;
+              doc = { ...rest, size: plain.length, contentBase64: plain.toString('base64') };
             }
           }
           const sendRes = await this._sendDocumentToPeerAddress(address, doc);
@@ -17035,7 +16410,7 @@ class Hub extends Service {
             this._state.content.collections.documents &&
             this._state.content.collections.documents[id];
           const needsOperator = purchasePriceSats > 0 || !!listed ||
-            documentContentKey.isSealedDocument(parsed) || !!parsed.htlcFileV1;
+            documentContentKey.isSealedDocument(parsed);
           if (needsOperator) {
             const token = arg && typeof arg === 'object' ? (arg.adminToken || arg.token) : null;
             if (!(token && this.setup && this.setup.verifyAdminToken(token))) {
@@ -17164,15 +16539,11 @@ class Hub extends Service {
           };
         }
 
-        const contentKey = documentContentKey.readContentKey(this.fs, documentId);
+        // The invoice binds the canonical document envelope; a sealed copy is
+        // opened with this Hub's own keys when the claim checks out.
         let resolved;
         try {
-          resolved = documentPaymentHash.resolveDocumentContentHashHex({
-            documentId,
-            parsed,
-            contentKey: contentKey || undefined,
-            sealed: !!(contentKey && documentContentKey.isSealedDocument(parsed))
-          });
+          resolved = documentPaymentHash.resolveDocumentContentHashHex({ documentId, parsed });
         } catch (e) {
           return {
             status: 'error',
@@ -17181,7 +16552,7 @@ class Hub extends Service {
           };
         }
         const contentHash = resolved.contentHashHex;
-        const sealed = resolved.binding === 'sealed';
+        const sealed = documentContentKey.isSealedDocument(parsed);
 
         const refused = await this._makeRoomForPurchaseInvoice(bitcoin);
         if (refused) return { status: 'error', message: refused, documentId };
@@ -17222,7 +16593,7 @@ class Hub extends Service {
         };
       });
 
-      // Claim purchase: verify L1 payment; for sealed docs return plaintext + content key preimage.
+      // Claim purchase: verify L1 payment; return the plaintext (a sealed copy opened with this Hub's keys).
       // Params: ({ documentId, txid })
       this.http._registerMethod('ClaimPurchase', async (...params) => {
         const salesRefusal = this._documentSalesRefusal();
@@ -17256,35 +16627,19 @@ class Hub extends Service {
         const contentBase64 = parsed.contentBase64;
         if (!contentBase64) return { status: 'error', message: 'document content not available', documentId };
 
-        const contentKey = documentContentKey.readContentKey(this.fs, documentId);
         let contentHash;
         let outContentBase64 = contentBase64;
-        let preimageHex = null;
         try {
-          const resolved = documentPaymentHash.resolveDocumentContentHashHex({
-            documentId,
-            parsed,
-            contentKey: contentKey || undefined,
-            sealed: !!(pending.sealed && contentKey && documentContentKey.isSealedDocument(parsed))
-          });
-          contentHash = resolved.contentHashHex;
+          contentHash = documentPaymentHash.resolveDocumentContentHashHex({ documentId, parsed }).contentHashHex;
         } catch (e) {
           return { status: 'error', message: 'Document payment hash resolve failed.', documentId };
         }
         if (contentHash !== pending.contentHash && contentHash !== pending.contentHashHex) {
           return { status: 'error', message: 'Content hash mismatch. Unlock failed.', documentId };
         }
-        if (pending.sealed && contentKey && documentContentKey.isSealedDocument(parsed)) {
+        if (documentContentKey.isSealedDocument(parsed)) {
           try {
-            const plain = parsed.encryption && parsed.encryption.perBlob
-              ? this._openPerBlobDocument(parsed, contentKey, documentId)
-              : documentContentKey.openCiphertext(
-                Buffer.from(contentBase64, 'base64'),
-                contentKey,
-                parsed.encryption.iv
-              );
-            outContentBase64 = plain.toString('base64');
-            preimageHex = contentKey.toString('hex');
+            outContentBase64 = this._openSealedDocument(documentId, parsed).toString('base64');
           } catch (e) {
             return { status: 'error', message: e && e.message ? e.message : 'Failed to open sealed content', documentId };
           }
@@ -17307,8 +16662,7 @@ class Hub extends Service {
             size: parsed.size,
             sha256: parsed.sha256,
             contentBase64: outContentBase64,
-            contentHash,
-            ...(preimageHex ? { preimageHex } : {})
+            contentHash
           }
         };
       });
@@ -17373,7 +16727,7 @@ class Hub extends Service {
           if (!sourceRaw) return { status: 'error', message: 'document not found' };
           const source = JSON.parse(sourceRaw);
           const isOperator = this._verifyOperatorAdminToken(req.adminToken || req.token);
-          const sourceSealed = documentContentKey.isSealedDocument(source) || !!source.htlcFileV1;
+          const sourceSealed = documentContentKey.isSealedDocument(source);
           if (sourceSealed) {
             if (!isOperator) {
               return { status: 'error', message: 'Admin token required to edit a sealed or bought document.' };
@@ -17428,7 +16782,7 @@ class Hub extends Service {
           const nextId = crypto.createHash('sha256').update(buffer).digest('hex');
           const clashRaw = nextId !== sourceId ? this.fs.readFile(`documents/${nextId}.json`) : null;
           const clash = clashRaw ? parseFilesystemJson(clashRaw) : null;
-          if (clash && (documentContentKey.isSealedDocument(clash) || clash.htlcFileV1)) {
+          if (clash && documentContentKey.isSealedDocument(clash)) {
             return { status: 'error', message: 'that content is already held as a sealed document', documentId: nextId };
           }
           if (sourceContract) {
@@ -19071,15 +18425,11 @@ class Hub extends Service {
         if (typeof this._configuredPeerRedialTimer.unref === 'function') this._configuredPeerRedialTimer.unref();
       }
 
-      // Collect delivered sales: once the buyer holds the key, an unclaimed HTLC only waits for their refund.
-      // Also delivers confirmed sales the block hook missed (no ZMQ, or the buyer reconnected).
-      this._inventoryHtlcClaimTimer = setInterval(() => {
-        this._deliverConfirmedHtlcPayments()
-          .catch(() => {})
-          .then(() => this._claimDeliveredInventoryHtlcs())
-          .catch(() => {});
-      }, INVENTORY_HTLC_CLAIM_INTERVAL_MS);
-      if (typeof this._inventoryHtlcClaimTimer.unref === 'function') this._inventoryHtlcClaimTimer.unref();
+      // Settle funded exchanges and follow their claims even without a block hook (no ZMQ).
+      this._documentExchangeClaimTimer = setInterval(() => {
+        this._tickDocumentExchanges().catch(() => {});
+      }, DOCUMENT_EXCHANGE_CLAIM_INTERVAL_MS);
+      if (typeof this._documentExchangeClaimTimer.unref === 'function') this._documentExchangeClaimTimer.unref();
 
       // Set a node-local nickname for a peer (stored in this node's LevelDB peer registry).
       // When the target is this hub's own identity, also broadcast P2P_PEER_ALIAS (UTF-8 nickname).
@@ -19331,7 +18681,7 @@ class Hub extends Service {
           this._state.content.collections.documents &&
           this._state.content.collections.documents[docId];
         const held = !!this.fs.readFile(`documents/${docId}.json`);
-        if (held && (ownListing || documentContentKey.readContentKey(this.fs, docId))) {
+        if (held && (ownListing || hubSealedDocument.readKeys(this.fs, docId))) {
           console.warn('[HUB] Dropping incoming file for a document this Hub lists or sealed:', docId);
           return;
         }
@@ -19349,23 +18699,10 @@ class Hub extends Service {
           contentBase64: doc.contentBase64,
           created: doc.created || new Date().toISOString(),
           receivedFrom: origin && origin.name,
-          ...(doc.merkleRootHex ? { merkleRootHex: doc.merkleRootHex } : {}),
-          ...(doc.htlcFileV1 ? { htlcFileV1: doc.htlcFileV1 } : {}),
-          ...(doc.sealedBatch && Array.isArray(doc.parts) ? { parts: doc.parts } : {})
+          ...(doc.merkleRootHex ? { merkleRootHex: doc.merkleRootHex } : {})
         };
 
-        if (normalized.parts) {
-          await this.fs.publish(`documents/${normalized.id}.batches`, {
-            type: 'DocumentBlobBatch',
-            documentId: normalized.id,
-            batches: [doc.sealedBatch]
-          });
-        }
         await this.fs.publish(`documents/${normalized.id}.json`, normalized);
-        const waiting = this._pendingHtlcReveals && this._pendingHtlcReveals.get(normalized.id);
-        if (waiting && normalized.htlcFileV1 && Date.now() - waiting.at < 10 * 60 * 1000) {
-          await this._acceptHtlcKeyReveal(waiting.reveal).catch(() => false);
-        }
         this._state.documents = this._state.documents || {};
         this._state.documents[normalized.id] = {
           id: normalized.id,
@@ -19431,47 +18768,9 @@ class Hub extends Service {
           });
           if (!normalized) return;
 
-          // Relay HTLC_KEY_REVEAL toward deliveryFabricId (same hop shape as inventory file relay).
-          // Reveals carry key material: relay only — never cache or fan out to WS clients.
-          let isKeyReveal = false;
-          try {
-            const text = (normalized.object && typeof normalized.object.content === 'string')
-              ? normalized.object.content.trim()
-              : '';
-            if (text.startsWith('{')) {
-              const reveal = JSON.parse(text);
-              if (reveal && reveal.type === 'HTLC_KEY_REVEAL') isKeyReveal = true;
-              const selfFabricId = this.agent && this.agent.identity ? String(this.agent.identity.id) : '';
-              if (isKeyReveal && (!reveal.deliveryFabricId || String(reveal.deliveryFabricId).trim() === selfFabricId)) {
-                this._acceptHtlcKeyReveal(reveal).catch((revealErr) => {
-                  console.warn('[HUB] HTLC_KEY_REVEAL store failed:', revealErr && revealErr.message ? revealErr.message : revealErr);
-                });
-              }
-              if (isKeyReveal && reveal.deliveryFabricId && reveal.preimageHex) {
-                const destId = String(reveal.deliveryFabricId).trim();
-                const selfId = this.agent && this.agent.identity && this.agent.identity.id
-                  ? String(this.agent.identity.id)
-                  : '';
-                if (destId && destId !== selfId) {
-                  let ttl = Number(reveal.fileRelayTtl);
-                  if (!Number.isFinite(ttl) || ttl <= 0) ttl = INVENTORY_FILE_RELAY_TTL;
-                  ttl = Math.min(16, Math.max(0, Math.round(ttl) - 1));
-                  if (ttl > 0) {
-                    const nextAddr = this._resolvePeerAddress(destId);
-                    if (nextAddr && this.agent.connections[nextAddr] && nextAddr !== originPeer) {
-                      this._sendHtlcKeyRevealToPeer(nextAddr, {
-                        settlementId: reveal.settlementId,
-                        documentId: reveal.documentId,
-                        preimageHex: reveal.preimageHex,
-                        paymentHashHex: reveal.paymentHashHex
-                      }, { deliveryFabricId: destId, fileRelayTtl: ttl });
-                    }
-                  }
-                }
-              }
-            }
-          } catch (_) { /* ignore relay parse errors */ }
-          if (isKeyReveal) return;
+          // The retired inventory-HTLC sale sent keys as `HTLC_KEY_REVEAL` chat text:
+          // key material, so never cached or shown to WebSocket clients.
+          if (isRetiredKeyReveal(normalized.object && normalized.object.content)) return;
 
           this._ingestOfferFromChatMessage(normalized, originPeer);
           this._cacheChatMessage(normalized);
@@ -19717,21 +19016,8 @@ class Hub extends Service {
               console.warn('[HUB] Dropping P2P_FILE_SEND blob:', obj.name, error);
               return;
             }
-            const transferKey = documentFileShare.sealedTransferKey(origin && origin.name, obj);
-            const sealedPart = documentFileShare.fileShareSealedPart(obj);
-            if (sealedPart) {
-              if (!this._incomingSealedParts) this._incomingSealedParts = documentFileShare.createSealedPartCollector();
-              this._incomingSealedParts.note(transferKey, sealedPart);
-            }
             if (status !== 'complete' || !Buffer.isBuffer(buffer)) return;
-            const sealedParts = sealedPart ? this._incomingSealedParts.take(transferKey) : undefined;
-            const received = documentFileShare.receivedFileShareDocument(obj, buffer, merkleRootHex, sealedParts);
-            // A per-blob copy without every blob's wrap could never open, and it would
-            // replace a sealed copy still waiting for its key reveal.
-            if (documentFileShare.isPerBlobHeader(received.htlcFileV1) && !(received.sealedBatch && Array.isArray(received.parts))) {
-              console.warn('[HUB] Dropping per-blob file without sealed parts:', received.id);
-              return;
-            }
+            const received = documentFileShare.receivedFileShareDocument(obj, buffer, merkleRootHex);
             await persistIncomingDocument(received, origin);
             return;
           }
@@ -19792,6 +19078,7 @@ class Hub extends Service {
           const targetId = message.actor && message.actor.id;
           let items = [];
           if (kind === 'documents') {
+            this._syncDocumentExchangeListings();
             items = this._collectLocalDocumentInventoryItems();
           } else if (kind === 'mainchain') {
             const summary = await this._collectLocalMainchainInventorySummary();
@@ -19826,18 +19113,6 @@ class Hub extends Service {
           }
 
           const originConn = origin && (origin.name || origin.address || origin.id);
-          const requesterFabricId = message.actor && message.actor.id;
-          let htlcDirectConn = null;
-          let relayReturnHop = null;
-          if (originConn && requesterFabricId && this._originConnectionIsFabricPeer(originConn, requesterFabricId)) {
-            htlcDirectConn = originConn;
-          } else if (originConn) {
-            relayReturnHop = originConn;
-          }
-          if (kind === 'documents') {
-            items = await this._attachHtlcToInventoryItems(items, message, htlcDirectConn, requesterFabricId, relayReturnHop);
-          }
-
           const originAddress = originConn;
           for (const responsePayload of this._inventoryResponsePayloads(kind, items, targetId, originAddress)) {
 
@@ -20156,10 +19431,15 @@ class Hub extends Service {
         clearInterval(this._configuredPeerRedialTimer);
         this._configuredPeerRedialTimer = null;
       }
-      if (this._inventoryHtlcClaimTimer) {
-        clearInterval(this._inventoryHtlcClaimTimer);
-        this._inventoryHtlcClaimTimer = null;
+      if (this._documentExchangeClaimTimer) {
+        clearInterval(this._documentExchangeClaimTimer);
+        this._documentExchangeClaimTimer = null;
       }
+      if (this._documentExchangePersistTimer) {
+        clearTimeout(this._documentExchangePersistTimer);
+        this._documentExchangePersistTimer = null;
+      }
+      await this._persistDocumentExchanges().catch(() => {});
       if (this._bitcoinTxStatusTimer) {
         clearTimeout(this._bitcoinTxStatusTimer);
         this._bitcoinTxStatusTimer = null;

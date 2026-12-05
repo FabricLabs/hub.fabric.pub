@@ -1,7 +1,7 @@
 'use strict';
 
 const React = require('react');
-const { Link, useNavigate } = require('react-router-dom');
+const { Link, useSearchParams } = require('react-router-dom');
 const {
   Segment,
   Header,
@@ -11,18 +11,21 @@ const {
   Loader,
   Button,
   ButtonGroup,
-  Table,
   Form,
   TextArea,
   Message,
   Step,
-  Menu
+  Menu,
+  Card
 } = require('semantic-ui-react');
 const { fetchLightningChannels, loadUpstreamSettings, fetchCrowdfundingCampaigns } = require('../functions/bitcoinClient');
 const { hubJsonRpc } = require('../functions/sidechainHubClient');
 const { describeHubRpcFailure } = require('../functions/hubRpcHints');
 const DistributedFederationPanel = require('./DistributedFederationPanel');
 const TrackedApplicationContractsPanel = require('./TrackedApplicationContractsPanel');
+const ContractInspector = require('./ContractInspector');
+const PaymentChannelsPanel = require('./PaymentChannelsPanel');
+const { contractKind } = require('../functions/contractStepsView');
 const {
   loadHubUiFeatureFlags,
   subscribeHubUiFeatureFlags
@@ -46,13 +49,28 @@ const FILTER_COMPLETE = 'complete';
 const DEFAULT_EMPTY_EXEC_PROGRAM = JSON.stringify({ version: 1, steps: [] }, null, 2);
 
 const DEFAULT_REGISTRY_FEE_SATS = 1000;
-const EXEC_REGISTRY_DRAFT_STORAGE_KEY = 'fabric.execRegistryDraft.v1';
 
-function trimHash (value = '', left = 8, right = 8) {
-  const text = String(value || '');
-  if (text.length <= left + right + 1) return text;
-  return `${text.slice(0, left)}…${text.slice(-right)}`;
-}
+/** Contracts page views, one per menu item (`/contracts?view=`). */
+const VIEW_OVERVIEW = 'overview';
+const VIEW_INSPECT = 'inspect';
+const VIEW_APPLICATION = 'application';
+const VIEW_STORAGE = 'storage';
+const VIEW_EXECUTION = 'execution';
+const VIEW_CROWDFUNDS = 'crowdfunds';
+const VIEW_PAYMENTS = 'payments';
+/** Old `?view=` names that still open their renamed section. */
+const VIEW_ALIASES = Object.freeze({ lightning: VIEW_PAYMENTS });
+const CONTRACT_VIEWS = Object.freeze([
+  VIEW_OVERVIEW,
+  VIEW_INSPECT,
+  VIEW_APPLICATION,
+  VIEW_STORAGE,
+  VIEW_EXECUTION,
+  VIEW_CROWDFUNDS,
+  VIEW_PAYMENTS
+]);
+const RECENT_CONTRACTS = 8;
+const EXEC_REGISTRY_DRAFT_STORAGE_KEY = 'fabric.execRegistryDraft.v1';
 
 function normalizeOptionalInputText (value) {
   const text = String(value == null ? '' : value);
@@ -69,8 +87,36 @@ function normalizeOptionalInputText (value) {
  * ARC publishes, crowdfunds, and Lightning channel visibility.
  * Route: `/contracts` (also exported historically as `ContractList`).
  */
+/**
+ * Fabric payment channels (`GET /services/market/channels`, operator only).
+ * @returns {Promise<{ available: boolean, reason?: string, channels?: object[] }>}
+ */
+async function loadFabricChannels () {
+  const token = readHubAdminTokenFromBrowser();
+  if (!token) return { available: false, reason: 'admin' };
+  try {
+    const res = await fetch('/services/market/channels', {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${token}` }
+    });
+    if (res.status === 401 || res.status === 403) return { available: false, reason: 'admin' };
+    const body = await res.json().catch(() => null);
+    if (!body || typeof body !== 'object') return { available: false, reason: 'unavailable' };
+    return {
+      available: body.available !== false,
+      reason: body.reason || null,
+      channels: Array.isArray(body.channels) ? body.channels : []
+    };
+  } catch (e) {
+    return { available: false, reason: 'unavailable' };
+  }
+}
+
 function ContractsHome () {
-  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedViewRaw = searchParams.get('view');
+  const requestedView = VIEW_ALIASES[requestedViewRaw] || requestedViewRaw;
+  const inspectId = searchParams.get('id') || '';
+  const [tracked, setTracked] = React.useState(null);
   const [, setUiTick] = React.useState(0);
   React.useEffect(() => {
     return subscribeHubUiFeatureFlags(() => setUiTick((t) => t + 1));
@@ -80,6 +126,7 @@ function ContractsHome () {
   const [contracts, setContracts] = React.useState([]);
   const [crowdfundCampaigns, setCrowdfundCampaigns] = React.useState([]);
   const [lightningChannels, setLightningChannels] = React.useState([]);
+  const [fabricChannels, setFabricChannels] = React.useState(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState(null);
   const [filter, setFilter] = React.useState(FILTER_ALL);
@@ -169,11 +216,23 @@ function ContractsHome () {
     }
     try {
       const upstream = loadUpstreamSettings();
-      const [contractsSettled, lightningSettled, crowdfundSettled] = await Promise.allSettled([
+      const [contractsSettled, lightningSettled, crowdfundSettled, trackedSettled] = await Promise.allSettled([
         fetch('/contracts', { method: 'GET' }),
         fetchLightningChannels(upstream).catch(() => ({ channels: [], outputs: [] })),
-        fetchCrowdfundingCampaigns(upstream).catch(() => [])
+        fetchCrowdfundingCampaigns(upstream).catch(() => []),
+        hubJsonRpc('ListTrackedApplicationContracts', [{}])
       ]);
+      loadFabricChannels().then(setFabricChannels);
+
+      if (trackedSettled.status === 'fulfilled' && trackedSettled.value && trackedSettled.value.ok && trackedSettled.value.result) {
+        const r = trackedSettled.value.result;
+        const rows = []
+          .concat(Array.isArray(r.pending) ? r.pending.map((x) => Object.assign({ status: 'pending' }, x)) : [])
+          .concat(Array.isArray(r.accepted) ? r.accepted.map((x) => Object.assign({ status: 'accepted' }, x)) : []);
+        setTracked(rows.filter((x) => x && x.contractId));
+      } else {
+        setTracked(null);
+      }
 
       if (lightningSettled.status === 'fulfilled') {
         const lightningRes = lightningSettled.value;
@@ -538,13 +597,50 @@ function ContractsHome () {
     ? 2
     : (!execRegistryInvoice ? 0 : (!String(execTxid || '').trim() ? 1 : 2));
 
-  const scrollToSection = React.useCallback((id) => {
-    if (typeof document === 'undefined') return;
-    const el = document.getElementById(id);
-    if (el && typeof el.scrollIntoView === 'function') {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const views = CONTRACT_VIEWS;
+  const view = views.includes(requestedView) ? requestedView : (inspectId ? VIEW_INSPECT : VIEW_OVERVIEW);
+
+  const setView = React.useCallback((next, extra = {}) => {
+    const params = {};
+    if (next && next !== VIEW_OVERVIEW) params.view = next;
+    for (const [k, v] of Object.entries(extra)) if (v) params[k] = v;
+    setSearchParams(params);
+  }, [setSearchParams]);
+
+  const inspect = React.useCallback((id) => setView(VIEW_INSPECT, { id }), [setView]);
+
+  const paymentFabricCount = fabricChannels && fabricChannels.available && Array.isArray(fabricChannels.channels)
+    ? fabricChannels.channels.length
+    : 0;
+
+  const viewCount = (v) => {
+    if (loading) return null;
+    switch (v) {
+      case VIEW_APPLICATION: return tracked ? tracked.length : null;
+      case VIEW_STORAGE: return storageContracts.length;
+      case VIEW_EXECUTION: return executionContracts.length;
+      case VIEW_CROWDFUNDS: return crowdfundCampaigns.length;
+      case VIEW_PAYMENTS: return (uf.bitcoinLightning ? lightningChannels.length : 0) + paymentFabricCount;
+      default: return null;
     }
-  }, []);
+  };
+
+  const recentContracts = React.useMemo(() => {
+    const at = (c) => {
+      const t = c && c.created ? Date.parse(c.created) : NaN;
+      return Number.isFinite(t) ? t : 0;
+    };
+    return contracts.filter((c) => c && c.id).slice().sort((a, b) => at(b) - at(a)).slice(0, RECENT_CONTRACTS);
+  }, [contracts]);
+
+  const overviewCards = [
+    { v: VIEW_APPLICATION, icon: 'sitemap', color: 'blue', text: ch.overview.cards.application(tracked ? tracked.length : null) },
+    { v: VIEW_STORAGE, icon: 'cloud', color: 'purple', text: ch.overview.cards.storage(storageContracts.length) },
+    { v: VIEW_EXECUTION, icon: 'microchip', color: 'teal', text: ch.overview.cards.execution(executionContracts.length) },
+    { v: VIEW_CROWDFUNDS, icon: 'heart', color: 'red', text: ch.overview.cards.crowdfunds(crowdfundCampaigns.length) },
+    { v: VIEW_PAYMENTS, icon: 'exchange', color: 'blue', text: ch.overview.cards.payments((uf.bitcoinLightning ? lightningChannels.length : 0) + paymentFabricCount) },
+    { v: VIEW_INSPECT, icon: 'search', color: 'grey', text: ch.overview.cards.inspect }
+  ].filter(Boolean);
 
   return (
     <fabric-contracts class='fade-in'>
@@ -554,10 +650,6 @@ function ContractsHome () {
             style={{ display: 'flex', alignItems: 'center', gap: '0.75em', flexWrap: 'wrap', marginBottom: '0.35em' }}
             role="banner"
           >
-            <Button basic size="small" as={Link} to="/">
-              <Icon name="arrow left" aria-hidden="true" />
-              {ch.home}
-            </Button>
             <Header as="h2" id="contracts-page-heading" style={{ margin: 0 }}>
               <Header.Content>{ch.title}</Header.Content>
             </Header>
@@ -577,68 +669,29 @@ function ContractsHome () {
           <p style={{ margin: '0 0 0.75em', maxWidth: '48rem', lineHeight: 1.55, color: '#555' }}>
             {ch.intro}
           </p>
-          <Menu secondary size="small" style={{ marginBottom: '0.75em', flexWrap: 'wrap' }} aria-label={ch.sectionsLabel}>
-            <Menu.Item
-              link
-              onClick={() => scrollToSection('contracts-application-h4')}
-              content={ch.sections.application}
-            />
-            <Menu.Item
-              link
-              onClick={() => scrollToSection('contracts-storage-h4')}
-              content={ch.sections.storage}
-            />
-            <Menu.Item
-              link
-              onClick={() => scrollToSection('contracts-execution-h4')}
-              content={ch.sections.execution}
-            />
-            <Menu.Item
-              link
-              onClick={() => scrollToSection('contracts-crowdfund-h4')}
-              content={ch.sections.crowdfunds}
-            />
-            {uf.bitcoinLightning ? (
-              <Menu.Item
-                link
-                onClick={() => scrollToSection('contracts-lightning-h4')}
-                content={ch.sections.lightning}
-              />
-            ) : null}
-            <Menu.Item
-              as={Link}
-              to="/settings/admin/beacon-federation"
-              content={ch.sections.beacon}
-            />
+          <Menu pointing secondary size="small" style={{ marginBottom: 0, flexWrap: 'wrap' }} aria-label={ch.sectionsLabel}>
+            {views.map((v) => {
+              const n = viewCount(v);
+              return (
+                <Menu.Item
+                  key={v}
+                  name={v}
+                  active={view === v}
+                  aria-current={view === v ? 'page' : undefined}
+                  onClick={() => setView(v, v === VIEW_INSPECT ? { id: inspectId } : {})}
+                >
+                  {ch.sections[v]}
+                  {n != null ? <Label size="mini" circular basic style={{ marginLeft: '0.5em' }}>{n}</Label> : null}
+                </Menu.Item>
+              );
+            })}
+            <Menu.Menu position="right">
+              <Menu.Item as={Link} to="/settings/admin/beacon-federation">
+                <Icon name="shield alternate" aria-hidden="true" />
+                {ch.sections.beacon}
+              </Menu.Item>
+            </Menu.Menu>
           </Menu>
-          <div
-            id="contracts-summary"
-            style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45em', marginBottom: '1em' }}
-            aria-live="polite"
-          >
-            <Label size="small" basic>
-              <Icon name="file code outline" />
-              {ch.summary.application}
-            </Label>
-            <Label size="small" color="purple" basic={loading}>
-              <Icon name="cloud" />
-              {loading ? `${ch.sections.storage}: ${ch.summary.pending}` : ch.summary.storage(storageContracts.length)}
-            </Label>
-            <Label size="small" color="teal" basic={loading}>
-              <Icon name="microchip" />
-              {loading ? `${ch.sections.execution}: ${ch.summary.pending}` : ch.summary.execution(executionContracts.length)}
-            </Label>
-            <Label size="small" color="red" basic={loading}>
-              <Icon name="heart" />
-              {loading ? `${ch.sections.crowdfunds}: ${ch.summary.pending}` : ch.summary.crowdfunds(crowdfundCampaigns.length)}
-            </Label>
-            {uf.bitcoinLightning ? (
-              <Label size="small" color="yellow" basic={loading}>
-                <Icon name="bolt" />
-                {loading ? `${ch.sections.lightning}: ${ch.summary.pending}` : ch.summary.channels(lightningChannels.length)}
-              </Label>
-            ) : null}
-          </div>
         </section>
 
         <Segment>
@@ -666,6 +719,67 @@ function ContractsHome () {
             </Message>
           )}
 
+          {view === VIEW_OVERVIEW ? (
+          <section aria-labelledby="contracts-overview-h4">
+            <Header as="h4" id="contracts-overview-h4" style={{ position: 'absolute', left: -9999 }}>{ch.overview.heading}</Header>
+            <Card.Group itemsPerRow={3} stackable doubling>
+              {overviewCards.map((card) => (
+                <Card key={card.v} link onClick={() => setView(card.v)} color={card.color}>
+                  <Card.Content>
+                    <Card.Header>
+                      <Icon name={card.icon} color={card.color === 'grey' ? undefined : card.color} aria-hidden="true" />
+                      {' '}{ch.sections[card.v]}
+                    </Card.Header>
+                    <Card.Description style={{ color: '#555' }}>{card.text}</Card.Description>
+                  </Card.Content>
+                </Card>
+              ))}
+            </Card.Group>
+            <Header as="h4" dividing style={{ marginTop: '1.5em' }}>{ch.overview.recent}</Header>
+            {!recentContracts.length ? (
+              <p style={{ color: '#666' }}>{loading ? ch.summary.pending : ch.overview.recentEmpty}</p>
+            ) : (
+              <List divided relaxed>
+                {recentContracts.map((c) => {
+                  const kind = contractKind({ contract: c });
+                  return (
+                    <List.Item key={c.id}>
+                      <List.Content floated="right">
+                        <Button size="mini" basic type="button" onClick={() => inspect(c.id)}>
+                          <Icon name="search" />
+                          {ch.overview.inspect}
+                        </Button>
+                        <Button size="mini" basic as={Link} to={`/contracts/${encodeURIComponent(c.id)}`}>{ch.overview.open}</Button>
+                      </List.Content>
+                      <List.Content>
+                        <List.Header>
+                          {c.name || (c.document ? ch.storage.document(String(c.document).slice(0, 12)) : String(c.id).slice(0, 16))}
+                          <Label size="mini" basic style={{ marginLeft: '0.5em' }}>{ch.inspector.kinds[kind] || ch.inspector.kinds.unknown}</Label>
+                        </List.Header>
+                        <List.Description style={{ color: '#666' }}>
+                          <code style={{ fontSize: '0.85em' }}>{String(c.id).slice(0, 24)}</code>
+                          {c.created ? ` · ${new Date(c.created).toLocaleString()}` : ''}
+                        </List.Description>
+                      </List.Content>
+                    </List.Item>
+                  );
+                })}
+              </List>
+            )}
+          </section>
+          ) : null}
+
+          {view === VIEW_INSPECT ? (
+            <ContractInspector
+              contracts={contracts}
+              tracked={tracked || []}
+              contractId={inspectId}
+              onSelect={(id) => inspect(id)}
+              onChanged={() => void loadContracts({ background: true })}
+            />
+          ) : null}
+
+          {view === VIEW_APPLICATION ? (
           <section aria-labelledby="contracts-application-h4" style={{ marginBottom: '1.25em' }}>
             <Header as="h4" id="contracts-application-h4" dividing>
               <Icon name="sitemap" aria-hidden="true" />
@@ -684,7 +798,9 @@ function ContractsHome () {
             </Message>
             <TrackedApplicationContractsPanel embedded />
           </section>
+          ) : null}
 
+              {view === VIEW_CROWDFUNDS ? (
               <section aria-labelledby="contracts-crowdfund-h4" aria-describedby="contracts-crowdfund-intro">
               <Header as="h4" id="contracts-crowdfund-h4" dividing>
                 <Icon name="heart outline" color="red" aria-hidden="true" />
@@ -755,7 +871,9 @@ function ContractsHome () {
                 )}
               </List>
               </section>
+              ) : null}
 
+              {view === VIEW_STORAGE ? (
               <section aria-labelledby="contracts-storage-h4" aria-describedby="contracts-storage-intro">
               <Header as="h4" id="contracts-storage-h4">
                 <Icon name="cloud" aria-hidden="true" />
@@ -829,6 +947,12 @@ function ContractsHome () {
                 const statusColor = status === 'complete' ? 'green' : status === 'new' ? 'blue' : 'orange';
                 return (
                   <List.Item key={c.id}>
+                    <List.Content floated="right">
+                      <Button size="mini" basic type="button" onClick={() => inspect(c.id)} title={ch.overview.cards.inspect}>
+                        <Icon name="search" />
+                        {ch.overview.inspect}
+                      </Button>
+                    </List.Content>
                     <List.Content>
                       <List.Header>
                         <Link to={`/contracts/${encodeURIComponent(c.id)}`}>
@@ -903,9 +1027,11 @@ function ContractsHome () {
               </div>
             )}
               </section>
+              ) : null}
 
+              {view === VIEW_EXECUTION ? (
               <section aria-labelledby="contracts-execution-h4" aria-describedby="contracts-execution-desc">
-              <Header as="h4" dividing id="contracts-execution-h4" style={{ marginTop: '1.5em' }}>
+              <Header as="h4" dividing id="contracts-execution-h4">
                 <Icon name="microchip" aria-hidden="true" />
                 {chx.heading}
               </Header>
@@ -1153,6 +1279,10 @@ function ContractsHome () {
                             <Icon name="angle double right" />
                             {chx.list.open}
                           </Button>
+                          <Button size="mini" basic type="button" onClick={() => inspect(c.id)} title={ch.overview.cards.inspect}>
+                            <Icon name="search" />
+                            {ch.overview.inspect}
+                          </Button>
                         </List.Header>
                         <List.Description style={{ color: '#666' }}>
                           {stepSummary}
@@ -1214,71 +1344,14 @@ function ContractsHome () {
                 </div>
               )}
               </section>
-          {uf.bitcoinLightning ? (
-              <section aria-labelledby="contracts-lightning-h4">
-              <div
-                style={{
-                  marginTop: '1.5em',
-                  paddingTop: '1em',
-                  borderTop: '1px solid rgba(34, 36, 38, 0.15)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: '0.5em'
-                }}
-              >
-                <Header as="h4" id="contracts-lightning-h4" style={{ margin: 0 }} dividing={false}>
-                  <Icon name="bolt" color="yellow" aria-hidden="true" />
-                  <Header.Content>{ch.lightning.heading}</Header.Content>
-                </Header>
-                <Button as={Link} to="/services/bitcoin" basic size="small" title={ch.lightning.manageTitle}>
-                  {ch.lightning.manage}
-                </Button>
-              </div>
-              {lightningChannels.length === 0 ? (
-                <p style={{ color: '#666' }}>{ch.lightning.empty}</p>
-              ) : (
-                <Table celled compact size='small'>
-                  <Table.Header>
-                    <Table.Row>
-                      <Table.HeaderCell>{ch.lightning.columns.peer}</Table.HeaderCell>
-                      <Table.HeaderCell>{ch.lightning.columns.state}</Table.HeaderCell>
-                      <Table.HeaderCell>{ch.lightning.columns.capacity}</Table.HeaderCell>
-                      <Table.HeaderCell>{ch.lightning.columns.balance}</Table.HeaderCell>
-                      <Table.HeaderCell>{ch.lightning.columns.shortId}</Table.HeaderCell>
-                    </Table.Row>
-                  </Table.Header>
-                  <Table.Body>
-                    {lightningChannels.map((channel, idx) => {
-                      const chId = channel.channel_id || channel.funding_txid || idx;
-                      const toUrl = `/services/bitcoin/channels/${encodeURIComponent(chId)}`;
-                      return (
-                        <Table.Row
-                          key={chId}
-                          style={{ cursor: uf.bitcoinLightning ? 'pointer' : 'default' }}
-                          onClick={() => { if (uf.bitcoinLightning) navigate(toUrl); }}
-                        >
-                          <Table.Cell>
-                            <code style={{ fontSize: '0.85em' }}>{trimHash(channel.peer_id || channel.funding_txid || '')}</code>
-                          </Table.Cell>
-                          <Table.Cell>{channel.state || common.none}</Table.Cell>
-                          <Table.Cell>
-                            {channel.amount_msat != null ? common.sats(Math.floor(Number(channel.amount_msat) / 1000)) : (channel.channel_sat != null ? common.sats(channel.channel_sat) : common.none)}
-                          </Table.Cell>
-                          <Table.Cell>
-                            {channel.our_amount_msat != null ? common.sats(Math.floor(Number(channel.our_amount_msat) / 1000)) : common.none}
-                          </Table.Cell>
-                          <Table.Cell>
-                            <code style={{ fontSize: '0.8em' }}>{channel.short_channel_id || common.none}</code>
-                          </Table.Cell>
-                        </Table.Row>
-                      );
-                    })}
-                  </Table.Body>
-                </Table>
-              )}
-              </section>
+              ) : null}
+          {view === VIEW_PAYMENTS ? (
+            <PaymentChannelsPanel
+              lightningEnabled={!!uf.bitcoinLightning}
+              lightningChannels={lightningChannels}
+              fabric={fabricChannels}
+              loading={loading}
+            />
           ) : null}
         </Segment>
       </Segment>

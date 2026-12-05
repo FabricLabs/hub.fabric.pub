@@ -19,8 +19,7 @@ const paths = [
   '@fabric/http/functions/httpSharedMode',
   '@fabric/http/functions/fabricHubAllowlist',
   '@fabric/core/types/key',
-  '@fabric/core/types/chain',
-  '@fabric/core/functions/sidechainState'
+  '@fabric/core/types/chain'
 ];
 
 let ok = true;
@@ -52,7 +51,7 @@ if (!ok) {
   console.error('[hub] Run `npm install` from the hub repo root. For local Fabric development:');
   console.error('  npm run link:fabric');
   console.error('');
-  console.error('  Defaults: FABRIC_CORE=~/fabric-clean  FABRIC_HTTP=~/fabric-http');
+  console.error('  Defaults: FABRIC_CORE=~/fabric  FABRIC_HTTP=~/fabric-http');
   console.error('  Override: FABRIC_CORE=/path FABRIC_HTTP=/path npm run link:fabric');
   process.exit(1);
 }

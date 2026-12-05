@@ -27,7 +27,7 @@ This document extends [PAYMENTS_PROTOCOL.md](../PAYMENTS_PROTOCOL.md) with a con
 ## Current surfaces
 - **L1 invoices** — `Invoice` component, verify via `verifyL1Payment` / `VerifyBitcoinL1Payment` (confirmations, mempool hint).
 - **Storage contracts** — `ContractView` shows `txid` with **mempool vs confirmed** from `fetchTransactionByHash`.
-- **Inventory HTLC** — priced documents, `bitcoinUri`, `ConfirmInventoryHtlcPayment`; delivery over `P2P_FILE_SEND` (see protocol doc Phase B–F).
+- **Document exchange** — priced documents listed as exchange rows (`sealed`, `exchange: 1`); the Peer page's Buy asks the market agent (`POST /services/market/agent/wants`); the seller Hub claims the L1 HTLC on its own ([INVENTORY_HTLC_ONCHAIN.md](../INVENTORY_HTLC_ONCHAIN.md)).
 
 ## Near-term UI / API alignment
 | Area | Goal | Status |
@@ -46,7 +46,7 @@ This document extends [PAYMENTS_PROTOCOL.md](../PAYMENTS_PROTOCOL.md) with a con
 ## Backend / test outstanding
 - **Unit tests:** [`tests/hub.l1PaymentVerification.detail.test.js`](../tests/hub.l1PaymentVerification.detail.test.js) covers `_l1PaymentVerificationDetail` with a mocked Bitcoin service. **Bitcoin index / preimage:** [`tests/bitcoinBlockDocument.test.js`](../tests/bitcoinBlockDocument.test.js), [`tests/bitcoinTransactionDocument.test.js`](../tests/bitcoinTransactionDocument.test.js), [`tests/bitcoinPruneInventory.test.js`](../tests/bitcoinPruneInventory.test.js).
 - **L1 verify REST:** `GET /services/bitcoin/transactions/:txid?address=&amountSats=` (same path as raw tx; query selects proof). [`functions/bitcoinClient.js`](../functions/bitcoinClient.js) `verifyL1Payment`; UI **`/services/bitcoin/resources`**.
-- **E2E:** Two-hub inventory HTLC L1 mocha **`npm run test:e2e-inventory-htlc`** (`tests/hub.inventory.htlc.e2e.test.js`) **passes** (opt-in; needs `bitcoind`). Puppeteer **screenshot walkthrough** of Documents / PeerView HTLC: **`npm run screenshots`** (UI) / **`npm run screenshots:l1`** (L1) → [USER_FLOWS.md](USER_FLOWS.md) (`data-testid="peer-inventory-htlc"`). Phase E human acceptance still tracks in [PRODUCTION_ROADMAP.md](PRODUCTION_ROADMAP.md). Same-hub invoice claim stays `npm run test:e2e-document-purchase`.
+- **E2E:** The two-hub inventory HTLC suite is retired with that sale. The seller's exchange claim is unit-tested (`tests/hubDocumentExchangeSeller.test.js`), the exchange itself in `@fabric/core`, and **`npm run test:e2e-core-features-l1`** checks the exchange listing across hubs (opt-in; needs `bitcoind`). A full L1 buy across two Hubs has no suite yet. Puppeteer **screenshot walkthrough** of Documents / PeerView exchange listings: **`npm run screenshots`** (UI) / **`npm run screenshots:l1`** (L1) → [USER_FLOWS.md](USER_FLOWS.md) (`data-testid="peer-inventory-exchange"`). Phase E human acceptance still tracks in [PRODUCTION_ROADMAP.md](PRODUCTION_ROADMAP.md). Same-hub invoice claim stays `npm run test:e2e-document-purchase`.
 
 ## Testing
 - Regtest: pay → mempool UI → **Generate block** (admin) → confirmed.

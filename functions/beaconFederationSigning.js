@@ -3,10 +3,10 @@
 /**
  * Beacon Federation signature rounds — `@fabric/core` only.
  * Thin Hub wrapper: default `policy` so omitted callers do not TypeError.
- * @see @fabric/core/functions/beaconFederationSigning
+ * @see @fabric/core/types/beacon
  */
 
-const core = require('@fabric/core/functions/beaconFederationSigning');
+const core = require('@fabric/core/types/beacon');
 
 /**
  * @param {object} epochPayload
