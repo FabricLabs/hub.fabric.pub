@@ -62,17 +62,18 @@ function resolveFabricEntry (step) {
 
 /**
  * The nesting limit core applies: `options.maxDepth` clamped to 1..64,
- * default 16 (same as `@fabric/core/types/machine` `clampLimit`).
+ * else core's default (`@fabric/core/types/machine` `clampLimit`).
  * @param {*} value
+ * @param {number} fallback core's `DEFAULT_MAX_DEPTH`
  * @returns {number}
  */
-function effectiveMaxDepth (value) {
+function effectiveMaxDepth (value, fallback) {
   const n = Number(value);
-  if (!Number.isFinite(n) || n <= 0) return 16;
+  if (!Number.isFinite(n) || n <= 0) return fallback;
   return Math.min(64, Math.max(1, Math.floor(n)));
 }
 
-function assertPlainPush (value, depth, maxDepth = 16) {
+function assertPlainPush (value, depth, maxDepth) {
   if (depth > maxDepth) throw new Error('value exceeds max nesting depth');
   if (value === null) return;
   const kind = typeof value;
@@ -101,21 +102,21 @@ function assertPlainPush (value, depth, maxDepth = 16) {
  * @returns {{ ok: boolean, stepsExecuted?: number, stack?: any[], trace?: any[], error?: string, programHash?: string, runCommitmentHex?: string, program?: object }}
  */
 function runExecutionProgram (program, options = {}) {
+  const core = _runner();
   const steps = program && program.steps;
-  const maxDepth = effectiveMaxDepth(options && options.maxDepth);
-  if (Array.isArray(steps)) {
-    for (let i = 0; i < steps.length; i++) {
-      const step = steps[i];
-      try {
-        if (!step || String(step.op || '').toLowerCase() !== 'push') continue;
+  try {
+    if (Array.isArray(steps)) {
+      const maxDepth = effectiveMaxDepth(options && options.maxDepth, core.DEFAULT_MAX_DEPTH);
+      for (const step of steps) {
+        if (!step || core.normalizeOpName(step.op) !== 'Push') continue;
         if (!Object.prototype.hasOwnProperty.call(step, 'value')) continue;
         assertPlainPush(step.value, 0, maxDepth);
-      } catch (err) {
-        return { ok: false, error: err && err.message ? err.message : String(err) };
       }
     }
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
   }
-  return _runner().runExecutionProgram(program, Object.assign({}, options, {
+  return core.runExecutionProgram(program, Object.assign({}, options, {
     resolveFabricEntry
   }));
 }

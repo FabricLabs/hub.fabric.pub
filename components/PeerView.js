@@ -122,8 +122,8 @@ function PeerDetail (props) {
   const [peerChats, setPeerChats] = React.useState([]);
   const [outgoingText, setOutgoingText] = React.useState('');
   const [inventoryDocs, setInventoryDocs] = React.useState([]);
-  // Last "Buy" from this panel: `{ documentId, status: 'busy'|'success'|'error', message }`.
-  // Buy feedback per document, so concurrent purchases keep their own state.
+  // "Buy" feedback per document id, `{ documentId, status: 'busy'|'success'|'error', message }`,
+  // so concurrent purchases keep their own state.
   const [buyFeedback, setBuyFeedback] = React.useState({});
   const [inventoryRelayTarget, setInventoryRelayTarget] = React.useState('');
   const [inventoryDebugOpen, setInventoryDebugOpen] = React.useState(false);
@@ -1175,8 +1175,8 @@ function PeerDetail (props) {
                               size="mini"
                               primary
                               style={{ marginLeft: '0.5em' }}
-                              loading={!!(buyFeedback[doc.id] && buyFeedback[doc.id].status === 'busy')}
-                              disabled={!!(buyFeedback[doc.id] && buyFeedback[doc.id].status === 'busy')}
+                              loading={buyFeedback[doc.id]?.status === 'busy'}
+                              disabled={buyFeedback[doc.id]?.status === 'busy'}
                               onClick={() => buyThroughExchange(doc)}
                               title={priced ? pv.exchange.buyTitle : pv.exchange.getTitle}
                               data-testid={priced ? 'peer-inventory-buy' : 'peer-inventory-get'}
@@ -1186,7 +1186,7 @@ function PeerDetail (props) {
                           ) : (
                             <span style={{ marginLeft: '0.5em', color: '#666' }}>{priced ? pv.exchange.operatorOnly : pv.exchange.getOperatorOnly}</span>
                           )}
-                          {buyFeedback[doc.id] && buyFeedback[doc.id].message && (
+                          {buyFeedback[doc.id]?.message && (
                             <Message
                               size="tiny"
                               positive={buyFeedback[doc.id].status === 'success'}

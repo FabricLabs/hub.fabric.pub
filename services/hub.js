@@ -278,7 +278,7 @@ try {
 } catch (_) {
   beaconContractDefinition = null;
 }
-const { normalizeP2pChatMessage, chatActorIdOf } = require('../functions/fabricChatNormalize');
+const { normalizeP2pChatMessage, chatActorIdOf, isRetiredKeyReveal } = require('../functions/fabricChatNormalize');
 const {
   buildInnerWireBuffer,
   wrapPeerP2pRelay
@@ -6474,16 +6474,8 @@ class Hub extends Service {
       // Without txindex a mined tx that isn't ours is found only by naming its block.
       try {
         const tip = Number(await bitcoin._makeRPCRequest('getblockcount', []));
-        const floor = Math.max(fromHeight, tip - L1_TX_BLOCK_SEARCH_MAX);
-        for (let h = tip; h >= floor; h--) {
-          const hash = await bitcoin._makeRPCRequest('getblockhash', [h]);
-          const block = await bitcoin._makeRPCRequest('getblock', [hash, 1]);
-          if (block && Array.isArray(block.tx) && block.tx.includes(id)) {
-            const tx = await bitcoin._makeRPCRequest('getrawtransaction', [id, true, hash]);
-            if (tx && Array.isArray(tx.vout)) return tx;
-            break;
-          }
-        }
+        const tx = await this._findL1TxInRecentBlocks(bitcoin, id, tip, fromHeight);
+        if (tx) return tx;
       } catch (_) {}
     }
     let walletTx = null;
@@ -6502,6 +6494,21 @@ class Hub extends Service {
     if (!decoded || !Array.isArray(decoded.vout)) return null;
     decoded.confirmations = Number(walletTx.confirmations != null ? walletTx.confirmations : 0);
     return decoded;
+  }
+
+  /** Look up a confirmed transaction by block hash when txindex is unavailable. */
+  async _findL1TxInRecentBlocks (bitcoin, txid, tip, fromHeight = 0) {
+    if (!Number.isSafeInteger(tip) || tip < 0) return null;
+    const floor = Math.max(fromHeight, tip - L1_TX_BLOCK_SEARCH_MAX);
+    for (let h = tip; h >= floor; h--) {
+      const hash = await bitcoin._makeRPCRequest('getblockhash', [h]);
+      const block = await bitcoin._makeRPCRequest('getblock', [hash, 1]);
+      if (block && Array.isArray(block.tx) && block.tx.includes(txid)) {
+        const tx = await bitcoin._makeRPCRequest('getrawtransaction', [txid, true, hash]);
+        return tx && Array.isArray(tx.vout) ? tx : null;
+      }
+    }
+    return null;
   }
 
   /**
@@ -6933,7 +6940,10 @@ class Hub extends Service {
     const { doc, stored, keys } = hubSealedDocument.sealForSale(plain, { documentId });
     await hubSealedDocument.writeKeys(this.fs, documentId, keys);
     const next = { ...parsed, ...stored, sealedAt: new Date().toISOString() };
-    await this.fs.publish(`documents/${documentId}.json`, next);
+    const result = await this.fs.publish(`documents/${documentId}.json`, next);
+    if (result === false || result?.ok === false) throw new Error('could not store sealed document');
+    const listing = this._state.content?.collections?.documents?.[documentId];
+    if (listing && this._unsealableDocumentListings) this._unsealableDocumentListings.delete(listing);
     if (this._state.documents && this._state.documents[documentId]) {
       this._state.documents[documentId] = {
         ...this._state.documents[documentId],
@@ -6961,8 +6971,10 @@ class Hub extends Service {
   /**
    * Keep the agent Peer's exchange listings in step with the published
    * catalog: every published, priced, sealed document this Hub holds keys for
-   * is listed at its per-blob rate (`Peer#publishSealedDocument`); a listing
-   * no longer priced or published is withdrawn. Only changed rows are rebuilt.
+   * is listed at its per-blob rate (`Peer#publishSealedDocument`), and each
+   * published free document (within `documents.freeExchange` bounds) at rate
+   * 0; a listing no longer published, or whose relist failed, is withdrawn.
+   * Only changed rows are rebuilt.
    * @returns {{ listed: string[], withdrawn: string[] }}
    * @private
    */
@@ -6985,6 +6997,9 @@ class Hub extends Service {
     const freeMaxBytes = Number(freeSettings.maxBytes) > 0 ? Number(freeSettings.maxBytes) : 8 * 1024 * 1024;
     const freeMaxListings = Number(freeSettings.maxListings) > 0 ? Number(freeSettings.maxListings) : 256;
     let freeListed = 0;
+    // A published document that cannot be listed (not sealed per blob) is
+    // skipped until it changes, instead of being re-read on every pass.
+    const unsealable = this._unsealableDocumentListings ||= new WeakSet();
     for (const [id, meta] of Object.entries(coll)) {
       if (!meta || !meta.published) continue;
       const price = Number(meta.purchasePriceSats) || 0;
@@ -7013,29 +7028,28 @@ class Hub extends Service {
         }
         continue;
       }
-      if (!sales) continue;
+      if (!sales || unsealable.has(meta)) continue;
       const held = listed[id] && listed[id].record;
       if (held && Number(rates[id]) === hubSealedDocument.rateSatsPerBlob(price, held.blobTotal)) {
-        wanted.add(id);
+        if (hubSealedDocument.readKeys(this.fs, id)) wanted.add(id);
         continue;
       }
       const parsed = this._readDocumentFile(id);
-      if (!parsed || !documentContentKey.isSealedDocument(parsed) || !parsed.encryption.perBlob) continue;
-      const rateSats = hubSealedDocument.rateSatsPerBlob(price, parsed.encryption.blobTotal);
-      if (listed[id] && Number(rates[id]) === rateSats) {
-        wanted.add(id);
+      if (!parsed) continue;
+      if (!documentContentKey.isSealedDocument(parsed) || !parsed.encryption.perBlob) {
+        unsealable.add(meta);
         continue;
       }
-      // Without its keys file the document cannot be relisted; a listing at
-      // the old rate is withdrawn below rather than kept.
       const keys = hubSealedDocument.readKeys(this.fs, id);
       if (!keys) continue;
-      wanted.add(id);
+      const rateSats = hubSealedDocument.rateSatsPerBlob(price, parsed.encryption.blobTotal);
       try {
         const doc = hubSealedDocument.documentFromStore(parsed, keys);
         const r = agent.publishSealedDocument(doc, { rateSats, documentId: id });
-        if (r && r.ok) out.listed.push(id);
-        else console.warn('[HUB:EXCHANGE] could not list', id, r && r.error);
+        if (r && r.ok) {
+          wanted.add(id);
+          out.listed.push(id);
+        } else console.warn('[HUB:EXCHANGE] could not list', id, r && r.error);
       } catch (err) {
         console.warn('[HUB:EXCHANGE] could not list', id, err && err.message ? err.message : err);
       }
@@ -7163,23 +7177,21 @@ class Hub extends Service {
   }
 
   /** @private */
-  _persistDocumentExchangeClaims () {
-    const claims = this._documentExchangeClaims();
-    const now = Date.now();
-    for (const [k, c] of claims) {
-      const done = c.claimConfirmed || c.claimAbandoned;
-      if (done && now - (c.updatedAt || c.createdAt || 0) > DOCUMENT_EXCHANGE_CLAIM_KEEP_MS) claims.delete(k);
-    }
-    const warn = (err) => {
+  async _persistDocumentExchangeClaims () {
+    try {
+      const claims = this._documentExchangeClaims();
+      const now = Date.now();
+      for (const [k, c] of claims) {
+        const done = c.claimConfirmed || c.claimAbandoned;
+        if (done && now - (c.updatedAt || c.createdAt || 0) > DOCUMENT_EXCHANGE_CLAIM_KEEP_MS) claims.delete(k);
+      }
+      if (!this.fs || typeof this.fs.publish !== 'function') return false;
+      const result = await this.fs.publish(DOCUMENT_EXCHANGE_CLAIMS_PATH, { claims: Object.fromEntries(claims), updatedAt: now });
+      if (result === false || (result && result.ok === false)) throw new Error('filesystem write failed');
+      return true;
+    } catch (err) {
       console.warn('[HUB:EXCHANGE] could not save claims:', err && err.message ? err.message : err);
       return false;
-    };
-    try {
-      if (!this.fs || typeof this.fs.publish !== 'function') return Promise.resolve(false);
-      return Promise.resolve(this.fs.publish(DOCUMENT_EXCHANGE_CLAIMS_PATH, { claims: Object.fromEntries(claims), updatedAt: now }))
-        .then(() => true, warn);
-    } catch (err) {
-      return Promise.resolve(warn(err));
     }
   }
 
@@ -7257,20 +7269,26 @@ class Hub extends Service {
     let tip;
     try {
       tip = Number(await bitcoin._makeRPCRequest('getblockcount', []));
+      if (!Number.isSafeInteger(tip) || tip < 0) throw new Error('invalid block height');
     } catch (err) {
-      return { ok: false, error: `chain tip unavailable: ${err && err.message ? err.message : err}` };
+      return { ok: false, error: `Bitcoin tip unavailable: ${err.message || err}` };
     }
-    if (!Number.isFinite(tip)) tip = undefined;
     try {
       tx = await bitcoin._makeRPCRequest('getrawtransaction', [record.txid, true]);
-    } catch (err) {
-      return { ok: false, error: `funding transaction not found: ${err && err.message ? err.message : err}`, tip };
+    } catch (_) { /* A confirmed transaction may need its block hash. */ }
+    if (!tx) {
+      try {
+        tx = await this._findL1TxInRecentBlocks(bitcoin, record.txid, tip);
+      } catch (err) {
+        return { ok: false, error: `funding transaction not found: ${err.message || err}`, tip };
+      }
+      if (!tx) return { ok: false, error: 'funding transaction not found', tip };
     }
     const out = tx && Array.isArray(tx.vout) ? tx.vout.find((o) => Number(o.n) === record.vout) : null;
     const address = out && out.scriptPubKey && (out.scriptPubKey.address || (Array.isArray(out.scriptPubKey.addresses) ? out.scriptPubKey.addresses[0] : null));
     const sats = out ? Math.round(Number(out.value) * 1e8) : 0;
     if (!out || address !== record.paymentAddress) return { ok: false, error: 'funding output does not pay the exchange HTLC', tip };
-    if (sats < record.amountSats) return { ok: false, error: `funding output pays ${sats} sats, the price is ${record.amountSats}`, tip };
+    if (!Number.isFinite(sats) || sats < record.amountSats) return { ok: false, error: `funding output pays ${sats} sats, the price is ${record.amountSats}`, tip };
     const confirmations = Number(tx.confirmations) || 0;
     const refusal = Htlc.claimRefusal({ tipHeight: tip, refundLocktime: record.refundLockHeight, confirmations });
     if (refusal) return { ok: false, error: refusal, confirmations, tip };
@@ -7299,17 +7317,18 @@ class Hub extends Service {
       // Keep the secret on disk before the buyer can learn it, so a restart
       // after the reveal can still claim the coin.
       record.updatedAt = Date.now();
-      if (!(await this._persistDocumentExchangeClaims())) {
+      if (!await this._persistDocumentExchangeClaims()) {
         record.pending = 'could not save the exchange secret before revealing it';
-        return { status: 'error', message: record.pending, exchangeId: record.exchangeId };
+        return { status: 'pending', message: record.pending, exchangeId: record.exchangeId };
       }
+      if (record.revealedAt || record.claimAbandoned) return record;
       const r = this.agent.revealDocumentExchange(record.exchangeId);
       if (!r.ok) console.warn('[HUB:EXCHANGE] reveal:', record.exchangeId, r.error);
       record.revealedAt = Date.now();
     }
     delete record.pending;
     record.updatedAt = Date.now();
-    this._persistDocumentExchangeClaims();
+    await this._persistDocumentExchangeClaims();
     this._scheduleDocumentExchangePersist();
     try {
       this._mergePersistedTxLabel(record.txid, 'inventory_htlc', { exchangeId: record.exchangeId, phase: 'fund', amountSats: record.amountSats });
@@ -7337,7 +7356,7 @@ class Hub extends Service {
           if (!record.revealedAt) {
             const check = await this._checkDocumentExchangeFunding(record);
             if (check.ok) await this._revealAndClaimDocumentExchange(record);
-            else if (check.tip != null && record.refundLockHeight - check.tip < Htlc.CLAIM_SAFETY_BLOCKS) {
+            else if (Number.isSafeInteger(check.tip) && record.refundLockHeight - check.tip < Htlc.CLAIM_SAFETY_BLOCKS) {
               record.claimAbandoned = true;
               record.claimError = check.error;
               record.updatedAt = Date.now();
@@ -8605,7 +8624,10 @@ class Hub extends Service {
       const unp = this._unpublishDocument(id);
       if (!unp.ok) continue;
       try {
-        if (this.fs && typeof this.fs.delete === 'function') this.fs.delete(`documents/${id}.json`);
+        if (this.fs && typeof this.fs.delete === 'function') {
+          this.fs.delete(`documents/${id}.json`);
+          this.fs.delete(hubSealedDocument.keysPath(id));
+        }
       } catch (e) {
         console.warn('[HUB:BITCOIN] prune doc file delete:', id, e && e.message ? e.message : e);
       }
@@ -9147,24 +9169,34 @@ class Hub extends Service {
         edited: now
       };
       try {
-        await this.fs.publish(`documents/${id}.json`, {
-          ...meta,
-          contentBase64: buffer.toString('base64')
-        });
+        const body = { ...meta, contentBase64: buffer.toString('base64') };
+        if (Number(catalog.purchasePriceSats) > 0) {
+          ({ parsed } = await this._sealDocumentForPricedPublish(id, body));
+        } else {
+          await this.fs.publish(`documents/${id}.json`, body);
+          parsed = meta;
+        }
       } catch (e) {
         console.error(`[HUB:BITCOIN] ${label} persist failed:`, e && e.message ? e.message : e);
         return;
       }
-      this._state.documents[id] = { ...meta };
+      this._state.documents[id] = { ...meta, size: parsed.size, ...(parsed.encryption ? { encryption: parsed.encryption, sealedAt: parsed.sealedAt } : {}) };
       this._refreshChainState(tag);
       // Single activity: `Add` to the documents collection below (avoids paired Create+Add rows).
-      parsed = meta;
     } else {
       try {
         parsed = JSON.parse(existingRaw);
       } catch (e) {
         console.error(`[HUB:BITCOIN] ${label} corrupt:`, id, e && e.message ? e.message : e);
         return;
+      }
+      if (Number(catalog.purchasePriceSats) > 0) {
+        try {
+          ({ parsed } = await this._sealDocumentForPricedPublish(id, parsed));
+        } catch (e) {
+          console.error(`[HUB:BITCOIN] ${label} seal failed:`, id, e && e.message ? e.message : e);
+          return;
+        }
       }
       if (!this._state.documents[id]) {
         this._state.documents[id] = {
@@ -9173,6 +9205,7 @@ class Hub extends Service {
           name: parsed.name || name,
           mime: parsed.mime || mime,
           size: parsed.size != null ? parsed.size : buffer.length,
+          ...(parsed.encryption ? { encryption: parsed.encryption, sealedAt: parsed.sealedAt } : {}),
           created: parsed.created || now,
           lineage: parsed.lineage || id,
           parent: parsed.parent || null,
@@ -9308,23 +9341,33 @@ class Hub extends Service {
           edited: now
         };
         try {
-          await this.fs.publish(`documents/${id}.json`, {
-            ...meta,
-            contentBase64: buffer.toString('base64')
-          });
+          const body = { ...meta, contentBase64: buffer.toString('base64') };
+          if (Number(txPriceSats) > 0) {
+            ({ parsed } = await this._sealDocumentForPricedPublish(id, body));
+          } else {
+            await this.fs.publish(`documents/${id}.json`, body);
+            parsed = meta;
+          }
         } catch (e) {
           console.error('[HUB:BITCOIN] tx document persist failed:', e && e.message ? e.message : e);
           continue;
         }
-        this._state.documents[id] = { ...meta };
+        this._state.documents[id] = { ...meta, size: parsed.size, ...(parsed.encryption ? { encryption: parsed.encryption, sealedAt: parsed.sealedAt } : {}) };
         this._refreshChainState('bitcoin-tx-document');
-        parsed = meta;
       } else {
         try {
           parsed = JSON.parse(existingRaw);
         } catch (e) {
           console.error('[HUB:BITCOIN] tx document corrupt:', id, e && e.message ? e.message : e);
           continue;
+        }
+        if (Number(txPriceSats) > 0) {
+          try {
+            ({ parsed } = await this._sealDocumentForPricedPublish(id, parsed));
+          } catch (e) {
+            console.error(`[HUB:BITCOIN] tx document seal failed:`, id, e && e.message ? e.message : e);
+            continue;
+          }
         }
         if (!this._state.documents[id]) {
           this._state.documents[id] = {
@@ -9333,6 +9376,7 @@ class Hub extends Service {
             name: parsed.name || name,
             mime: parsed.mime || mime,
             size: parsed.size != null ? parsed.size : buffer.length,
+            ...(parsed.encryption ? { encryption: parsed.encryption, sealedAt: parsed.sealedAt } : {}),
             created: parsed.created || now,
             lineage: parsed.lineage || id,
             parent: parsed.parent || null,
@@ -18726,10 +18770,7 @@ class Hub extends Service {
 
           // The retired inventory-HTLC sale sent keys as `HTLC_KEY_REVEAL` chat text:
           // key material, so never cached or shown to WebSocket clients.
-          const chatText = (normalized.object && typeof normalized.object.content === 'string')
-            ? normalized.object.content.trim()
-            : '';
-          if (chatText.startsWith('{') && /"type"\s*:\s*"HTLC_KEY_REVEAL"/.test(chatText)) return;
+          if (isRetiredKeyReveal(normalized.object && normalized.object.content)) return;
 
           this._ingestOfferFromChatMessage(normalized, originPeer);
           this._cacheChatMessage(normalized);

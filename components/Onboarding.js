@@ -486,7 +486,7 @@ class Onboarding extends React.Component {
   renderIntro () {
     const c = copy.intro;
     return (
-      <Segment basic>
+      <Segment basic data-testid="hub-onboarding-intro">
         <Message info>
           <Message.Header>{c.title}</Message.Header>
           <p>{c.adminToken}</p>

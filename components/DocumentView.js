@@ -1365,6 +1365,23 @@ function DocumentDetail (props) {
               </div>
               <div><strong>{dv.details.type}</strong> {mime}</div>
               <div><strong>{dv.details.size}</strong> {doc && doc.size != null ? dv.details.sizeBytes(doc.size) : ''}</div>
+              {doc?.htlcPendingDecrypt && doc.htlcCiphertextBase64 && (
+                <Message warning size="small">
+                  <Message.Header>{dv.legacyPurchase.title}</Message.Header>
+                  <p>{dv.legacyPurchase.body}</p>
+                  {doc.htlcPerBlob && <p>{dv.legacyPurchase.perBlob}</p>}
+                  <Button size="small" onClick={() => {
+                    const url = URL.createObjectURL(new Blob([JSON.stringify(doc)], { type: 'application/json' }));
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = `${id}-legacy-purchase.json`;
+                    link.click();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  }}>
+                    <Icon name="download" /> {dv.legacyPurchase.export}
+                  </Button>
+                </Message>
+              )}
               {isEncrypted && !contentBase64 && (
                 <div style={{ marginTop: '0.5em' }}>
                   <Button size="small" onClick={handleUnlock}>
