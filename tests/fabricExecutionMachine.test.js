@@ -74,6 +74,20 @@ describe('fabricExecutionMachine', function () {
       steps: [{ op: 'Push', value: new Date() }]
     });
     assert.strictEqual(r.ok, false);
+    assert.match(r.error, /non-plain object/);
+    for (const value of [Buffer.alloc(1), new Map(), /x/, Object.create(null)]) {
+      const bad = runExecutionProgram({ steps: [{ op: 'Push', value }] });
+      assert.strictEqual(bad.ok, false);
+    }
+    const nested = runExecutionProgram({
+      steps: [{ op: 'Push', value: { when: new Date() } }]
+    });
+    assert.strictEqual(nested.ok, false);
+    assert.match(nested.error, /non-plain object/);
+    const nestedBuf = runExecutionProgram({
+      steps: [{ op: 'Push', value: [1, Buffer.from('x')] }]
+    });
+    assert.strictEqual(nestedBuf.ok, false);
   });
 
   it('validates values for padded Push opcodes', function () {

@@ -1,15 +1,18 @@
 $ npm i --allow-git=all
 npm warn deprecated boolean@3.2.0: Package no longer supported. Contact Support at https://www.npmjs.com/support for more info.
 
-added 1067 packages, and audited 1068 packages in 32s
+added 1067 packages, and audited 1068 packages in 35s
 
 209 packages are looking for funding
   run `npm fund` for details
 
-1 high severity vulnerability
+9 vulnerabilities (8 low, 1 high)
 
-To address all issues, run:
+To address issues that do not require attention, run:
   npm audit fix
+
+To address all issues (including breaking changes), run:
+  npm audit fix --force
 
 Run `npm audit` for details.
 npm warn install-scripts 3 packages had install scripts blocked because they are not covered by allowScripts:

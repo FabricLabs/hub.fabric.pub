@@ -2892,7 +2892,9 @@ class Hub extends Service {
   /**
    * Apply network-join targets now: bitcoind `addnode … add` and Fabric dials.
    * Failures are reported per target and never thrown.
-   * @param {{ addnodes?: string[], peers?: string[] }} join
+   * @param {Object} [join]
+   * @param {string[]} [join.addnodes]
+   * @param {string[]} [join.peers]
    * @returns {Promise<{ addnodes: Object[], peers: Object[] }>}
    */
   async _applyNetworkJoinLive (join = {}) {
@@ -3382,7 +3384,10 @@ class Hub extends Service {
     return bitcoin._makeRPCRequest(method, params);
   }
 
-  /** @private WebSocket `GenericMessage` `{ type: 'PayjoinUpdate', object: { kind, id, status } }` */
+  /**
+   * WebSocket `GenericMessage` `{ type: 'PayjoinUpdate', object: { kind, id, status } }`.
+   * @private
+   */
   _broadcastPayjoinUpdate (kind, view) {
     try {
       if (!view || !this.http || typeof this.http.broadcast !== 'function') return;
@@ -3393,7 +3398,10 @@ class Hub extends Service {
     } catch (_) {}
   }
 
-  /** @private admin token on an HTTP request (no response sent) */
+  /**
+   * Whether an HTTP request carries a valid admin token (no response sent).
+   * @private
+   */
   _httpCallerIsOperator (req) {
     if (!this.setup || typeof this.setup.verifyAdminToken !== 'function') return false;
     return !!this.setup.verifyAdminToken(this._extractOptionalAdminTokenFromRequest(req));
@@ -7081,7 +7089,10 @@ class Hub extends Service {
     }
   }
 
-  /** @private HTLC network name for this Hub's chain. */
+  /**
+   * HTLC network name for this Hub's chain.
+   * @private
+   */
   _documentExchangeNetwork () {
     const bitcoin = this._getBitcoinService();
     return (bitcoin && bitcoin.network) || (this.settings.bitcoin && this.settings.bitcoin.network) || 'regtest';
@@ -8471,8 +8482,11 @@ class Hub extends Service {
   }
 
   /**
-   * Returns minimal public Bitcoin status for global state / GetNetworkStatus.
-   * Excludes balance, beacon, blockchain, networkInfo, mempoolInfo, recentBlocks, recentTransactions.
+   * Normalize a Bitcoin chain tip height from RPC or blockchaininfo.
+   * @param {*} heightRaw
+   * @param {Object} [blockchain]
+   * @returns {number|undefined}
+   * @private
    */
   _normBitcoinChainHeight (heightRaw, blockchain) {
     let n = heightRaw != null && heightRaw !== '' ? Number(heightRaw) : NaN;
@@ -8483,11 +8497,6 @@ class Hub extends Service {
   }
 
   /**
-   * Removes Hub-wallet-specific fields from {@link _collectBitcoinStatus} for unauthenticated HTTP clients.
-   * @param {object} full
-   * @returns {object}
-   */
-  /**
    * Remember which WebSocket registered a WebRTC peer id, for signal routing.
    * An id held by another live connection is refused, also to a caller without one (HTTP
    * JSON-RPC registry clients such as GoonCitizen's cluster mesh), which would otherwise
@@ -8495,7 +8504,8 @@ class Hub extends Service {
    * at all, nothing is bound.
    * @param {string} peerId
    * @param {Object} [context] `withContext` call context
-   * @returns {{ ok: boolean, message?: string }}
+   * @returns {{ ok: boolean, message: (string|undefined) }}
+   * @private
    */
   _bindWebRtcSignalConnection (peerId, context) {
     const connection = context && context.connection;
@@ -8525,7 +8535,8 @@ class Hub extends Service {
    * @param {string} fromPeerId
    * @param {string} toPeerId
    * @param {Message} msg
-   * @returns {{ status: string, message?: string }}
+   * @returns {{ status: string, message: (string|undefined) }}
+   * @private
    */
   _relayWebRtcSignal (context, fromPeerId, toPeerId, msg) {
     if (!context || !('connection' in context)) {
@@ -8543,6 +8554,13 @@ class Hub extends Service {
     return { status: 'success' };
   }
 
+  /**
+   * Removes Hub-wallet-specific fields from {@link _collectBitcoinStatus} for
+   * unauthenticated HTTP clients.
+   * @param {Object} full
+   * @returns {Object}
+   * @private
+   */
   _redactBitcoinStatusForNonAdmin (full) {
     if (!full || typeof full !== 'object') return full;
     const out = { ...full };
@@ -8552,6 +8570,14 @@ class Hub extends Service {
     return out;
   }
 
+  /**
+   * Minimal public Bitcoin status for global state / GetNetworkStatus.
+   * Excludes balance, beacon, blockchain, networkInfo, mempoolInfo,
+   * recentBlocks, and recentTransactions.
+   * @param {Object} full
+   * @returns {Object}
+   * @private
+   */
   _sanitizeBitcoinStatusForPublic (full) {
     if (!full || typeof full !== 'object') return { available: false, status: 'UNKNOWN', message: 'No status.' };
     const mempoolInfo = full.mempoolInfo && typeof full.mempoolInfo === 'object' ? full.mempoolInfo : null;

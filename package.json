@@ -45,7 +45,6 @@
     "./functions/federationContractInvite": "./functions/federationContractInvite.js",
     "./services/fabric": "./services/fabric.js",
     "./services/email": "./services/email.js",
-    "./components/SecuritySessionHome": "./components/SecuritySessionHome.js",
     "./types/LightningChannel": "./types/lightningChannel.js"
   },
   "engines": {
