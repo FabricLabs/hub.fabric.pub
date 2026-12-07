@@ -296,12 +296,16 @@ const Federation = require('@fabric/core/types/federation');
 const Fabric = require('../services/fabric');
 const SetupService = require('../services/setup');
 const HubTor = require('../services/tor');
-const { applyTorSetup, normalizeTorSettings } = require('../functions/hubTor');
+const { applyTorSetup, normalizeTorSettings, probeTorControl } = require('../functions/hubTor');
 const { loadOrCreateOnionKey } = require('../functions/torOnionKey');
 const {
   applyHubBitcoinRuntimeFromSetup,
+  assertLegalBitcoinArgv,
+  bitcoinExtraParamsForSpawn,
+  bitcoinSetupPreview,
   buildHubSetupInitialConfig,
-  isExplicitFalse
+  isExplicitFalse,
+  publicBitcoinSetupHint
 } = require('../functions/hubBitcoinSetup');
 const { seedHubStoresAfterSetup } = require('../functions/hubSetupStores');
 const payjoinReceiverContribution = require('../functions/payjoinReceiverContribution');
@@ -704,15 +708,9 @@ class Hub extends Service {
           ...(this.settings.bitcoin.managed
             ? {
               listen: this.settings.bitcoin.listen !== false,
-              ...(this.settings.bitcoin.network === 'regtest'
-                ? {
-                    bitcoinExtraParams: ['-dnsseed=0'].concat(
-                      Array.isArray(this.settings.bitcoin.bitcoinExtraParams)
-                        ? this.settings.bitcoin.bitcoinExtraParams
-                        : []
-                    )
-                  }
-                : {})
+              // Regtest pins `-dnsseed=0`. Listening off drops `-bind`/`-whitebind`
+              // on every network: Core exits on those flags together with `-listen=0`.
+              bitcoinExtraParams: bitcoinExtraParamsForSpawn(this.settings.bitcoin)
             }
             : {}),
           // ZMQ for real-time block/tx notifications (bitcoind started with -zmqpubhashblock etc. on this port)
@@ -9806,7 +9804,13 @@ class Hub extends Service {
       const setupStatus = this.setup.getSetupStatus();
       const hubSetupSecret = getHubSetupUiSecretTrimmed();
       const requiresSetupUiSecret = !!(setupStatus.needsSetup && hubSetupSecret.length > 0);
-      return res.status(200).json({ success: true, settings, ...setupStatus, requiresSetupUiSecret });
+      return res.status(200).json({
+        success: true,
+        settings,
+        ...setupStatus,
+        requiresSetupUiSecret,
+        bitcoinSetup: publicBitcoinSetupHint(this.settings && this.settings.bitcoin)
+      });
     });
   }
 
@@ -9891,7 +9895,27 @@ class Hub extends Service {
       const body = req.body || {};
       const refusal = this._firstRunSetupRequestError(req);
       if (refusal) return res.status(403).json({ error: 'Forbidden', message: refusal });
-      const initialConfig = buildHubSetupInitialConfig(body);
+      const checkoutBitcoin = this.settings && this.settings.bitcoin;
+      const initialConfig = buildHubSetupInitialConfig(body, checkoutBitcoin);
+      const preview = bitcoinSetupPreview(checkoutBitcoin, initialConfig);
+      try {
+        assertLegalBitcoinArgv(preview.bitcoin);
+      } catch (err) {
+        if (err && err.code === 'BITCOIN_ARGV') {
+          return res.status(400).json({ error: 'Bad Request', message: err.message });
+        }
+        throw err;
+      }
+      if (initialConfig.TOR_ENABLE === true && initialConfig.TOR_MODE === 'control') {
+        const where = initialConfig.TOR_CONTROL_PORT || '127.0.0.1:9051';
+        const probe = await probeTorControl(where);
+        if (!probe.ok) {
+          return res.status(400).json({
+            error: 'Bad Request',
+            message: `Cannot reach Tor ControlPort ${where} (${probe.code})`
+          });
+        }
+      }
       const result = await this.setup.createAdminToken(initialConfig);
       const stores = this._applyFirstTimeSetupStores(initialConfig);
       setImmediate(() => {

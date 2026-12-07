@@ -2,7 +2,8 @@
 
 /**
  * @fileoverview Hub Tor onion service settings, `torrc`, and ControlPort
- * helpers (pure; the process side is `services/tor.js`).
+ * helpers. `probeTorControl` opens a TCP connection; the process side is
+ * `services/tor.js`.
  *
  * Settings (`settings.tor`):
  * - `enable` — serve the Hub as a v3 onion service.
@@ -107,6 +108,37 @@ function applyTorSetup (hubSettings, setup, env = process.env) {
   if (src.TOR_CONTROL_PORT) base.controlPort = src.TOR_CONTROL_PORT;
   if (src.TOR_ADVERTISE !== undefined) base.advertise = parseFlag(src.TOR_ADVERTISE, false);
   return normalizeTorSettings(Object.assign(base, torSettingsFromEnv(env)));
+}
+
+/**
+ * Open a TCP connection to a Tor ControlPort. Setup uses this before it writes
+ * `IS_CONFIGURED`: control mode that nothing is listening on never comes up.
+ * @param {*} address `host:port`, `[ipv6]:port`, or a port
+ * @param {Object} [opts]
+ * @param {number} [opts.timeoutMs]
+ * @returns {Promise<{ ok: boolean, code: string, host: (string|null), port: (number|null) }>}
+ */
+function probeTorControl (address, opts = {}) {
+  const net = require('net');
+  const parsed = parseControlAddress(address);
+  if (!parsed) {
+    return Promise.resolve({ ok: false, code: 'EINVAL', host: null, port: null });
+  }
+  const timeoutMs = Math.max(100, Number(opts.timeoutMs) || 1500);
+  return new Promise((resolve) => {
+    const socket = net.connect({ host: parsed.host, port: parsed.port });
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(Object.assign({ host: parsed.host, port: parsed.port }, result));
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish({ ok: true, code: '' }));
+    socket.once('timeout', () => finish({ ok: false, code: 'ETIMEDOUT' }));
+    socket.once('error', (err) => finish({ ok: false, code: (err && err.code) || 'ECONNREFUSED' }));
+  });
 }
 
 /**
@@ -271,6 +303,7 @@ module.exports = {
   onionPorts,
   parseControlAddress,
   parseControlReplies,
+  probeTorControl,
   parseProtocolInfo,
   peerTargetHost,
   torSettingsFromEnv,

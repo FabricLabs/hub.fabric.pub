@@ -30,6 +30,7 @@ const {
   HUB_SETUP_APPLY_MIN_MS,
   bitcoinPresetSelectOptions,
   defaultBitcoinRpcPort,
+  initialBitcoinListen,
   presetById
 } = require('../functions/hubBitcoinSetup');
 const SetupSystemChecks = require('./SetupSystemChecks');
@@ -79,7 +80,11 @@ class Onboarding extends React.Component {
       ),
       bitcoinUsername: props.bitcoinUsername || '',
       bitcoinPassword: props.bitcoinPassword || '',
-      bitcoinListen: props.bitcoinListen != null ? !!props.bitcoinListen : preset.listen,
+      bitcoinListen: initialBitcoinListen({
+        bitcoinListen: props.bitcoinListen,
+        checkoutBitcoinListen: props.checkoutBitcoinListen,
+        presetListen: preset.listen
+      }),
       bitcoinTxrelay: props.bitcoinTxrelay != null ? !!props.bitcoinTxrelay : false,
       bitcoinPrune: props.bitcoinPrune != null ? String(props.bitcoinPrune) : String(preset.prune),
       bitcoinTxindex: props.bitcoinTxindex != null ? !!props.bitcoinTxindex : preset.txindex,
@@ -204,7 +209,7 @@ class Onboarding extends React.Component {
       bitcoinPreset: preset.id,
       bitcoinNetwork: preset.network,
       bitcoinRpcPort: net && net.rpcPort ? String(net.rpcPort) : String(defaultBitcoinRpcPort(preset.network)),
-      bitcoinListen: preset.listen,
+      bitcoinListen: this.props.checkoutBitcoinListen === true ? true : preset.listen,
       bitcoinTxrelay: !!preset.txrelay,
       bitcoinPrune: String(preset.prune),
       bitcoinTxindex: preset.txindex,

@@ -2,13 +2,18 @@
 
 const assert = require('assert');
 const {
+  BITCOIN_LISTEN_BIND_ERROR,
   HUB_BITCOIN_PRESETS,
   HUB_SETUP_APPLY_MIN_MS,
   applyBitcoinSetupToSettings,
   applyHubBitcoinRuntimeFromSetup,
+  assertLegalBitcoinArgv,
+  bitcoinExtraParamsForSpawn,
   buildHubSetupInitialConfig,
+  initialBitcoinListen,
   parseBitcoinSetupFromBody,
-  parsePruneMib
+  parsePruneMib,
+  publicBitcoinSetupHint
 } = require('../functions/hubBitcoinSetup');
 
 describe('hubBitcoinSetup', function () {
@@ -100,6 +105,65 @@ describe('hubBitcoinSetup', function () {
     });
     assert.strictEqual(settings.bitcoin.txrelay, true);
     assert.ok(!settings.bitcoin.bitcoinExtraParams.includes('-blocksonly=1'));
+  });
+
+  it('drops -bind and -whitebind when BITCOIN_LISTEN is false', function () {
+    const settings = {
+      bitcoin: {
+        network: 'regtest',
+        bitcoinExtraParams: ['-bind=0.0.0.0:18444', '-whitebind=192.168.0.1:18444', '-listenonion=0', '-maxtxfee=10']
+      }
+    };
+    applyHubBitcoinRuntimeFromSetup(settings, {
+      BITCOIN_NETWORK: 'regtest',
+      BITCOIN_MANAGED: true,
+      BITCOIN_PRESET: 'local-dev',
+      BITCOIN_LISTEN: 'false',
+      BITCOIN_TXRELAY: 'true'
+    });
+    assert.strictEqual(settings.bitcoin.listen, false);
+    assert.ok(!settings.bitcoin.bitcoinExtraParams.some((flag) => /^-bind(=|$)/.test(flag) || /^-whitebind(=|$)/.test(flag)));
+    assert.ok(settings.bitcoin.bitcoinExtraParams.includes('-listenonion=0'));
+    assert.ok(settings.bitcoin.bitcoinExtraParams.includes('-maxtxfee=10'));
+    assert.doesNotThrow(() => assertLegalBitcoinArgv(settings.bitcoin));
+    assert.throws(
+      () => assertLegalBitcoinArgv({ listen: false, bitcoinExtraParams: ['-bind=0.0.0.0:18444'] }),
+      (err) => err && err.code === 'BITCOIN_ARGV' && err.message === BITCOIN_LISTEN_BIND_ERROR
+    );
+  });
+
+  it('drops a split -bind value and still filters a non-regtest spawn', function () {
+    const settings = {
+      bitcoin: {
+        network: 'mainnet',
+        listen: false,
+        bitcoinExtraParams: ['-bind', '0.0.0.0:8333', '-whitebind=10.0.0.1:8333', '-dbcache=450']
+      }
+    };
+    applyBitcoinSetupToSettings(settings, { BITCOIN_PRESET: 'pruned', BITCOIN_NETWORK: 'mainnet', BITCOIN_LISTEN: false });
+    assert.deepStrictEqual(settings.bitcoin.bitcoinExtraParams.filter((flag) => /bind/i.test(flag)), []);
+    assert.ok(!settings.bitcoin.bitcoinExtraParams.includes('0.0.0.0:8333'));
+    const spawn = bitcoinExtraParamsForSpawn(settings.bitcoin);
+    assert.ok(!spawn.some((flag) => String(flag) === '-bind' || String(flag).startsWith('-bind=') || String(flag).startsWith('-whitebind')));
+    assert.ok(spawn.includes('-dbcache=450'));
+    assert.ok(!spawn.includes('-dnsseed=0'));
+  });
+
+  it('keeps BITCOIN_LISTEN true for a seed checkout unless the body opts out', function () {
+    const seed = { listen: false, network: 'regtest', bitcoinExtraParams: ['-bind=0.0.0.0:18444'] };
+    const kept = buildHubSetupInitialConfig({ BITCOIN_PRESET: 'local-dev', BITCOIN_NETWORK: 'regtest' }, seed);
+    assert.strictEqual(kept.BITCOIN_LISTEN, true);
+    const opted = buildHubSetupInitialConfig({
+      BITCOIN_PRESET: 'local-dev',
+      BITCOIN_NETWORK: 'regtest',
+      BITCOIN_LISTEN: false
+    }, seed);
+    assert.strictEqual(opted.BITCOIN_LISTEN, false);
+    assert.strictEqual(initialBitcoinListen({ presetListen: false, checkoutBitcoinListen: true }), true);
+    assert.strictEqual(initialBitcoinListen({ presetListen: false }), false);
+    assert.strictEqual(publicBitcoinSetupHint(seed).listen, true);
+    assert.strictEqual(publicBitcoinSetupHint(seed).p2pPort, 18444);
+    assert.strictEqual(publicBitcoinSetupHint({ listen: true, network: 'regtest' }).seed, true);
   });
 
   it('buildHubSetupInitialConfig keeps API bootstrap compatible', function () {

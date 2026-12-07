@@ -23,6 +23,7 @@ const {
   onionPorts,
   parseControlReplies,
   parseProtocolInfo,
+  probeTorControl,
   torSettingsFromEnv,
   torSetupFromBody
 } = require('../functions/hubTor');
@@ -259,5 +260,26 @@ describe('HubTor', function () {
     assert.match(message, /Tor is not installed/);
     assert.strictEqual(tor.status().state, 'error');
     await tor.stop();
+  });
+});
+
+describe('probeTorControl', function () {
+  it('reaches an open port and reports a refused one', async function () {
+    const server = net.createServer();
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+    try {
+      const open = await probeTorControl(`127.0.0.1:${port}`);
+      assert.strictEqual(open.ok, true);
+      assert.strictEqual(open.port, port);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    const closed = await probeTorControl(`127.0.0.1:${port}`, { timeoutMs: 500 });
+    assert.strictEqual(closed.ok, false);
+    assert.strictEqual(closed.code, 'ECONNREFUSED');
+    const bad = await probeTorControl('not a port');
+    assert.strictEqual(bad.ok, false);
+    assert.strictEqual(bad.code, 'EINVAL');
   });
 });

@@ -570,6 +570,7 @@ class HubInterface extends React.Component {
       isAuthenticated: false,
       isLoading: true,
       needsSetup: false,
+      bitcoinSetup: null,
       setupChecked: false,
       hubRuntime: null,
       meshAvailable: false,
@@ -699,6 +700,7 @@ class HubInterface extends React.Component {
       } catch (eVer) {}
       this.setState({
         needsSetup: !!classified.needsSetup,
+        bitcoinSetup: json && json.bitcoinSetup && typeof json.bitcoinSetup === 'object' ? json.bitcoinSetup : null,
         setupChecked: true,
         setupStatusTimedOut: false,
         requiresSetupUiSecret: !!classified.requiresSetupUiSecret,
@@ -1750,6 +1752,7 @@ class HubInterface extends React.Component {
               ) : (
               <Onboarding
                 nodeName="Hub"
+                checkoutBitcoinListen={this.state.bitcoinSetup && this.state.bitcoinSetup.listen === true ? true : undefined}
                 requiresSetupUiSecret={this.state.requiresSetupUiSecret}
                 onConfigurationComplete={(result) => {
                   if (result && result.token) {
