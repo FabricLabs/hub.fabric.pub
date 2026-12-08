@@ -14,6 +14,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { sha3_256: nobleSha3 } = require('@noble/hashes/sha3.js');
 
 const SECRET_KEY_FILE = 'hs_ed25519_secret_key';
 const PUBLIC_KEY_FILE = 'hs_ed25519_public_key';
@@ -53,6 +54,20 @@ function base32 (buf) {
 }
 
 /**
+ * SHA3-256. Electron's BoringSSL has no SHA-3 (`createHash('sha3-256')` throws
+ * "Digest method not supported" in the desktop Hub), so fall back to noble.
+ * @param {Buffer} data
+ * @returns {Buffer}
+ */
+function sha3_256 (data) {
+  try {
+    return crypto.createHash('sha3-256').update(data).digest();
+  } catch (_) {
+    return Buffer.from(nobleSha3(data));
+  }
+}
+
+/**
  * @param {Buffer} publicKey 32-byte ed25519 public key
  * @returns {string} `<56 chars>.onion`
  */
@@ -61,11 +76,7 @@ function onionAddressFromPublicKey (publicKey) {
     throw new Error('onion public key must be 32 bytes');
   }
   const version = Buffer.from([ONION_VERSION]);
-  const checksum = crypto.createHash('sha3-256')
-    .update(Buffer.from('.onion checksum', 'ascii'))
-    .update(publicKey)
-    .update(version)
-    .digest()
+  const checksum = sha3_256(Buffer.concat([Buffer.from('.onion checksum', 'ascii'), publicKey, version]))
     .subarray(0, 2);
   return `${base32(Buffer.concat([publicKey, checksum, version]))}.onion`;
 }

@@ -107,12 +107,81 @@ function resolveDataDir (flags = {}, env = process.env, cwd = process.cwd()) {
   return path.join(env.HOME || os.homedir(), '.fabric', 'hub');
 }
 
+function coreEnvironment () {
+  try {
+    return require('@fabric/core/types/environment');
+  } catch (err) {
+    if (err && err.code !== 'MODULE_NOT_FOUND') throw err;
+    return null;
+  }
+}
+
+/**
+ * Fill missing `FABRIC_*` keys from `~/.fabric/env` when this core exports the helper.
+ * Older cores export `Environment` without it; `scripts/hub.js` skips the same way.
+ * @param {Object} [environment]
+ */
+function loadFabricHomeEnv (environment) {
+  const env = arguments.length ? environment : coreEnvironment();
+  if (env && typeof env.loadFabricHomeEnv === 'function') env.loadFabricHomeEnv();
+}
+
+function hubAdminTokenPath (env = process.env) {
+  const file = env && env.FABRIC_HUB_ADMIN_TOKEN_FILE;
+  if (file && String(file).trim()) return String(file).trim();
+  return path.join(env.HOME || os.homedir(), '.fabric', 'hub-admin-token');
+}
+
+function writeHubAdminToken (token) {
+  const environment = coreEnvironment();
+  if (environment && typeof environment.writeHubAdminToken === 'function') {
+    return environment.writeHubAdminToken(token);
+  }
+  const line = String(token || '').trim();
+  if (!line) throw new CliError('admin token is empty');
+  const file = hubAdminTokenPath();
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, line + '\n', { encoding: 'utf8', mode: 0o600 });
+  try { fs.chmodSync(file, 0o600); } catch (_) {}
+  return file;
+}
+
+function readHubAdminToken (env = process.env) {
+  const environment = coreEnvironment();
+  if (environment && typeof environment.readHubAdminToken === 'function') {
+    return environment.readHubAdminToken(env);
+  }
+  const direct = String((env && (env.FABRIC_HUB_ADMIN_TOKEN || env.FABRIC_ADMIN_TOKEN)) || '').trim();
+  if (direct) return { token: direct, source: 'env' };
+  const file = hubAdminTokenPath(env);
+  try {
+    if (fs.existsSync(file)) {
+      const line = fs.readFileSync(file, 'utf8').trim().split(/\r?\n/)[0];
+      if (line) return { token: line, source: 'home', path: file };
+    }
+  } catch (_) {}
+  return { token: '', source: null };
+}
+
+function mintHubAdminToken (key) {
+  const environment = coreEnvironment();
+  if (environment && typeof environment.mintHubAdminToken === 'function') {
+    return environment.mintHubAdminToken(key);
+  }
+  const Token = require('@fabric/core/types/token');
+  return new Token({
+    capability: 'OP_IDENTITY',
+    issuer: key,
+    subject: 'admin'
+  }).toSignedString();
+}
+
 /** Run from the data directory: the Hub resolves its stores and binaries against it. */
 function enterDataDir (dataDir) {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   process.chdir(dataDir);
   if (!process.env.FABRIC_HUB_APP_ROOT) process.env.FABRIC_HUB_APP_ROOT = PACKAGE_ROOT;
-  require('@fabric/core/types/environment').loadFabricHomeEnv();
+  loadFabricHomeEnv();
 }
 
 function hubStoreDir (settings, dataDir) {
@@ -593,7 +662,7 @@ async function commandSetup (flags) {
 
   let tokenPath = null;
   if (answers.saveToken && token) {
-    tokenPath = require('@fabric/core/types/environment').writeHubAdminToken(token);
+    tokenPath = writeHubAdminToken(token);
   }
   const onion = body.TOR_ENABLE ? onionAddressFor(ctx) : null;
 
@@ -621,9 +690,9 @@ async function commandToken (flags) {
   if (!isConfigured(ctx.setup)) warn('this Hub is not set up yet; setup can change its network, and with it the key this token is signed by.');
   const identity = identityFor(ctx, ctx.settings);
   if (!identity.key) throw new CliError(identity.error);
-  const token = require('@fabric/core/types/environment').mintHubAdminToken(identity.key);
+  const token = mintHubAdminToken(identity.key);
   if (flags.save) {
-    const tokenPath = require('@fabric/core/types/environment').writeHubAdminToken(token);
+    const tokenPath = writeHubAdminToken(token);
     print(flags, `Admin token saved to ${tokenPath}.`, { tokenPath });
     return;
   }
@@ -631,11 +700,11 @@ async function commandToken (flags) {
 }
 
 function adminTokenFor (ctx) {
-  const fromHome = require('@fabric/core/types/environment').readHubAdminToken(process.env);
+  const fromHome = readHubAdminToken(process.env);
   if (fromHome && fromHome.token) return fromHome.token;
   const identity = identityFor(ctx, ctx.settings);
   if (!identity.key) return null;
-  return require('@fabric/core/types/environment').mintHubAdminToken(identity.key);
+  return mintHubAdminToken(identity.key);
 }
 
 function torSummary (tor) {
@@ -790,4 +859,11 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main, parseCli, resolveDataDir, collectSetupAnswers, describeSetup };
+module.exports = {
+  main,
+  parseCli,
+  resolveDataDir,
+  collectSetupAnswers,
+  describeSetup,
+  loadFabricHomeEnv
+};

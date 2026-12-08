@@ -105,7 +105,13 @@ module.exports = (env, argv) => {
         use: {
           loader: 'babel-loader',
           options: {
-            presets: ['@babel/preset-env', '@babel/preset-react']
+            // Babel 8 defaults: preset-react's automatic runtime injects
+            // `react/jsx-(dev-)runtime` imports, and the `module` source type
+            // then turns CommonJS files into ES modules (webpack throws on
+            // `module.exports =`). Keep Babel 7's classic JSX and let files
+            // without import/export stay scripts.
+            sourceType: 'unambiguous',
+            presets: ['@babel/preset-env', ['@babel/preset-react', { runtime: 'classic' }]]
           }
         }
       },

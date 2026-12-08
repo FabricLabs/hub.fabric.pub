@@ -10,7 +10,7 @@ const { spawnSync } = require('child_process');
 const Key = require('@fabric/core/types/key');
 const SetupService = require('../libs/hub-operator/setupService');
 const { resolveHubRuntimeSettings } = require('../functions/hubRuntimeSettings');
-const { collectSetupAnswers, describeSetup, parseCli, resolveDataDir } = require('../scripts/cli');
+const { collectSetupAnswers, describeSetup, loadFabricHomeEnv, parseCli, resolveDataDir } = require('../scripts/cli');
 
 const CLI = path.join(__dirname, '..', 'scripts', 'cli.js');
 const OPERATOR_ENV = ['FABRIC_XPRV', 'FABRIC_SEED', 'FABRIC_MNEMONIC', 'FABRIC_PASSWORD', 'FABRIC_HUB_USER_DATA', 'FABRIC_HUB_HOME', 'FABRIC_HUB_ADMIN_TOKEN', 'FABRIC_HUB_ADMIN_TOKEN_FILE'];
@@ -54,6 +54,14 @@ describe('hub CLI', function () {
     assert.strictEqual(resolveDataDir({}, { HOME: '/home/a' }, tmp), path.join('/home/a', '.fabric', 'hub'));
     fs.mkdirSync(path.join(tmp, 'stores', 'hub'), { recursive: true });
     assert.strictEqual(resolveDataDir({}, { HOME: '/home/a' }, tmp), tmp);
+  });
+
+  it('loads ~/.fabric/env only when the installed core exports the helper', function () {
+    let calls = 0;
+    loadFabricHomeEnv({ loadFabricHomeEnv () { calls += 1; } });
+    assert.strictEqual(calls, 1);
+    assert.doesNotThrow(() => loadFabricHomeEnv({}));
+    assert.doesNotThrow(() => loadFabricHomeEnv(null));
   });
 
   it('sets up a Hub offline the way onboarding does', async function () {

@@ -4,7 +4,7 @@ const assert = require('assert');
 const { P2P_PEER_GOSSIP } = require('@fabric/core/constants');
 const Message = require('@fabric/core/types/message');
 const { resetFabricBrowserStateStore } = require('../functions/fabricBrowserState');
-require('@babel/register');
+require('../functions/babelRegister')();
 
 describe('Bridge WebRTC signaling metadata', function () {
   this.timeout(180000);

@@ -2,7 +2,10 @@
 
 // Dependencies
 const React = require('react');
-const WebSocket = require('isomorphic-ws');
+// isomorphic-ws 5's browser build is an ES module (`export default`), so
+// `require` gets the namespace there and the class itself under Node.
+const isomorphicWs = require('isomorphic-ws');
+const WebSocket = isomorphicWs && isomorphicWs.default ? isomorphicWs.default : isomorphicWs;
 const { applyPatch } = require('fast-json-patch');
 const Actor = require('@fabric/core/types/actor');
 
@@ -125,6 +128,29 @@ function fabricDebugDescribePayload (data) {
     return o;
   }
   return { kind: typeof data };
+}
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+/**
+ * The page's hostname when `host:port` is another loopback name for the page's
+ * own origin, else null.
+ * @param {string} host
+ * @param {number} port
+ * @param {boolean} secure
+ * @returns {string|null}
+ */
+function loopbackAliasOfPage (host, port, secure) {
+  if (typeof window === 'undefined' || !window.location) return null;
+  const loc = window.location;
+  const pageHost = String(loc.hostname || '').toLowerCase();
+  const wanted = String(host || '').toLowerCase();
+  if (!pageHost || pageHost === wanted) return null;
+  if (!LOOPBACK_HOSTS.has(pageHost) || !LOOPBACK_HOSTS.has(wanted)) return null;
+  const pageSecure = loc.protocol === 'https:';
+  const pagePort = Number(loc.port) || (pageSecure ? 443 : 80);
+  if (pageSecure !== !!secure || pagePort !== Number(port)) return null;
+  return loc.hostname;
 }
 
 /**
@@ -1907,8 +1933,11 @@ class Bridge extends React.Component {
 
       const proto = (url.protocol || '').replace(':', '');
       const secure = proto === 'https' || proto === 'wss';
-      const host = url.hostname;
       const port = url.port ? Number(url.port) : (secure ? 443 : 80);
+      // `localhost` and `127.0.0.1` are different origins: a page on one that
+      // opens the Hub socket on the other is refused by the Hub's Origin check.
+      // When both name this machine on the page's port, use the page's name.
+      const host = loopbackAliasOfPage(url.hostname, port, secure) || url.hostname;
       if (!host || !port || Number.isNaN(port)) return null;
 
       const authority = (secure ? 'wss' : 'ws') + `://${host}:${port}`;

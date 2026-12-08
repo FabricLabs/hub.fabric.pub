@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('assert');
-require('@babel/register');
+require('../functions/babelRegister')();
 
 const React = require('react');
 const ReactDOMServer = require('react-dom/server');

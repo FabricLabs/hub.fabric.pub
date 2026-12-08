@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const Key = require('@fabric/core/types/key');
 const Message = require('@fabric/core/types/message');
 const { resetFabricBrowserStateStore } = require('../functions/fabricBrowserState');
-require('@babel/register');
+require('../functions/babelRegister')();
 
 describe('Bridge wallet updates (balance chip + receive notices)', function () {
   this.timeout(180000);
