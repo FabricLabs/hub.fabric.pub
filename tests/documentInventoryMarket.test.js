@@ -481,4 +481,86 @@ describe('documentInventoryMarket', function () {
     assert.deepStrictEqual(out.peers, ['127.0.0.1:9']);
     assert.strictEqual(asked.length, 2);
   });
+
+  describe('shared offers State', function () {
+    const peer = { peerPubkey: '02' + 'aa'.repeat(32), peerAddress: '10.0.0.9:7777' };
+    const docId = 'ab'.repeat(32);
+
+    it('names each offer by its Fabric State path', function () {
+      assert.strictEqual(market.STATE_PATH, '/collections/documentoffers');
+      assert.strictEqual(market.offerStatePath('a/b~c'), '/collections/documentoffers/a~1b~0c');
+    });
+
+    it('collects RFC 6902 ops that reproduce the map change', function () {
+      const map = {};
+      market.replacePeerOffers(map, peer, [{ id: docId, name: 'x', purchasePriceSats: 5 }]);
+      const before = JSON.parse(JSON.stringify(map));
+      const patch = [];
+      market.replacePeerOffers(map, peer, [{ id: 'cd'.repeat(32), name: 'y' }], { patch });
+      const replay = JSON.parse(JSON.stringify(before));
+      for (const op of patch) {
+        const key = op.path.slice(market.STATE_PATH.length + 1).replace(/~1/g, '/').replace(/~0/g, '~');
+        if (op.op === 'remove') delete replay[key];
+        else replay[key] = op.value;
+      }
+      assert.deepStrictEqual(Object.keys(replay).sort(), Object.keys(map).sort());
+      assert.deepStrictEqual(patch.map((o) => o.op), ['remove', 'add']);
+    });
+
+    it('offersForDocument takes positional or object arguments', function () {
+      const map = {};
+      market.replacePeerOffers(map, peer, [{ id: docId, name: 'x', purchasePriceSats: 5 }]);
+      const a = market.offersForDocument(map, docId);
+      const b = market.offersForDocument({ map, documentId: docId });
+      assert.strictEqual(a.length, 1);
+      assert.deepStrictEqual(a, b);
+    });
+
+    it('remoteDocument picks the cheapest peer offer', function () {
+      const map = {};
+      market.replacePeerOffers(map, peer, [{ id: docId, name: 'x', purchasePriceSats: 50 }]);
+      market.replacePeerOffers(map, { peerPubkey: '03' + 'bb'.repeat(32) }, [{ id: docId, name: 'x', purchasePriceSats: 9 }]);
+      const out = market.remoteDocument(map, docId);
+      assert.strictEqual(out.document.purchasePriceSats, 9);
+      assert.strictEqual(out.document.local, false);
+      assert.strictEqual(market.remoteDocument(map, 'ef'.repeat(32)), null);
+    });
+
+    it('inventoryItemsFromLocal lists published local documents with blob and contract fields', function () {
+      const items = market.inventoryItemsFromLocal([
+        { id: docId, name: 'p', published: true, purchasePriceSats: 800, sealed: true, blobTotal: 2, merkleRootHex: 'ff', contractId: 'c1'.padEnd(64, '0'), revision: 2 },
+        { id: 'cd'.repeat(32), published: false },
+        { id: 'ef'.repeat(32), published: true, local: false }
+      ]);
+      assert.strictEqual(items.length, 1);
+      assert.strictEqual(items[0].rateSats, 800);
+      assert.strictEqual(items[0].blobTotal, 2);
+      assert.strictEqual(items[0].merkleRootHex, 'ff');
+      assert.strictEqual(items[0].contractId, 'c1'.padEnd(64, '0'));
+    });
+
+    it('replyInventory needs a Peer that can answer', function () {
+      assert.strictEqual(market.replyInventory(null, 'x', []), false);
+      let seen = null;
+      const peerObj = { _sendLocalInventoryDocumentsWireResponse: (o, rows, opts) => { seen = { o, rows, opts }; return true; } };
+      assert.strictEqual(market.replyInventory(peerObj, 'origin', [{ id: 1 }]), true);
+      assert.deepStrictEqual(seen, { o: 'origin', rows: [{ id: 1 }], opts: { allowEmpty: true } });
+    });
+  });
+});
+
+describe('documentInventoryMarket mergeCatalog options', function () {
+  it('adds bestPriceSats and sorts newest first with sortBy created', function () {
+    const docId = 'ab'.repeat(32);
+    const map = {};
+    market.replacePeerOffers(map, { peerPubkey: '02' + 'aa'.repeat(32) }, [{ id: docId, name: 'x', purchasePriceSats: 9 }]);
+    const rows = market.mergeCatalog([
+      { id: docId, name: 'x', purchasePriceSats: 50, created: '2026-01-01' },
+      { id: 'cd'.repeat(32), name: 'y', created: '2026-06-01' }
+    ], market.listOffers(map), { sortBy: 'created' });
+    assert.strictEqual(rows[0].id, 'cd'.repeat(32));
+    const held = rows.find((r) => r.id === docId);
+    assert.strictEqual(held.bestPeerPriceSats, 9);
+    assert.strictEqual(held.bestPriceSats, 9);
+  });
 });

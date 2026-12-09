@@ -1788,6 +1788,33 @@ class Hub extends Service {
     return this._getCollectionMap(documentInventoryMarket.COLLECTION);
   }
 
+  /**
+   * Peer offers from the `documentoffers` State (`/collections/documentoffers`):
+   * every offer, or one document's. Empty unless the document market
+   * accumulates peer inventories. Backs `ListDocumentOffers`, `GET /offers`,
+   * and `GET /documents/:id/offers`.
+   * @param {string} [documentId]
+   * @param {Object} [opts] `{ public }` drops private market fields
+   * @returns {Object} `ListDocumentOffersResult`
+   */
+  _listDocumentOffers (documentId, opts = {}) {
+    const id = this._normalizeDocumentId(documentId || '');
+    const policy = this._documentMarketPolicy();
+    let offers = [];
+    if (policy.accumulatePeerInventories) {
+      const map = this._documentOffersMap();
+      offers = id
+        ? documentInventoryMarket.offersForDocument(map, id)
+        : documentInventoryMarket.sortOffersByPrice(documentInventoryMarket.listOffers(map));
+    }
+    if (opts.public) offers = offers.map(documentInventoryMarket.omitPrivateMarketFields);
+    return Object.assign(
+      { type: 'ListDocumentOffersResult' },
+      policy.accumulatePeerInventories ? { documentId: id || null } : {},
+      { offers, documentMarket: this._documentMarketSnapshot() }
+    );
+  }
+
   _documentMarketSnapshot () {
     const policy = this._documentMarketPolicy();
     const offers = documentInventoryMarket.listOffers(this._documentOffersMap());
@@ -15246,6 +15273,16 @@ class Hub extends Service {
         if (!provenance) return { status: 'error', message: 'document has no contract history (not found)' };
         return provenance;
       }, { limit: 120 }));
+      /* Peer document offers (Maki resources over the documentoffers State) */
+      this.http._addRoute('GET', '/offers', documentRoute(async (req) => {
+        const q = (req && req.query) || {};
+        return this._listDocumentOffers(q.documentId || q.id || '', { public: true });
+      }, { limit: 120 }));
+      this.http._addRoute('GET', '/documents/:id/offers', documentRoute(async (req) => {
+        const id = documentParam(req);
+        if (!id) return { status: 'error', message: 'id required' };
+        return this._listDocumentOffers(id, { public: true });
+      }, { limit: 120 }));
       this.http._addRoute('POST', '/documents/:id/revisions', documentRoute(async (req) => {
         const body = (req.body && typeof req.body === 'object') ? req.body : {};
         const auth = String(req.headers && req.headers.authorization || '');
@@ -16182,25 +16219,7 @@ class Hub extends Service {
 
       this.http._registerMethod('ListDocumentOffers', (...params) => {
         const arg = params[0];
-        const documentId = this._normalizeDocumentId(arg && (arg.documentId || arg.id || (typeof arg === 'string' ? arg : '')));
-        const policy = this._documentMarketPolicy();
-        if (!policy.accumulatePeerInventories) {
-          return {
-            type: 'ListDocumentOffersResult',
-            offers: [],
-            documentMarket: this._documentMarketSnapshot()
-          };
-        }
-        const map = this._documentOffersMap();
-        const offers = documentId
-          ? documentInventoryMarket.offersForDocument(map, documentId)
-          : documentInventoryMarket.sortOffersByPrice(documentInventoryMarket.listOffers(map));
-        return {
-          type: 'ListDocumentOffersResult',
-          documentId: documentId || null,
-          offers,
-          documentMarket: this._documentMarketSnapshot()
-        };
+        return this._listDocumentOffers(arg && (arg.documentId || arg.id || (typeof arg === 'string' ? arg : '')));
       });
 
       this.http._registerMethod('RefreshDocumentMarket', (...params) => {

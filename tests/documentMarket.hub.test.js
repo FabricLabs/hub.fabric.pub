@@ -6,6 +6,8 @@ const Hub = require('../services/hub');
 const { HUB_START_PHASES } = require('../functions/hubLifecycle');
 const documentContentKey = require('../functions/documentContentKey');
 
+const market = require('../functions/documentInventoryMarket');
+
 describe('Hub Document Market accumulate + republish', function () {
   this.timeout(120000);
 
@@ -115,6 +117,31 @@ describe('Hub Document Market accumulate + republish', function () {
     assert.strictEqual(snap.accumulatePeerInventories, true);
     assert.ok(snap.offerCount >= 1);
     await hub.stop().catch(() => {});
+  });
+
+  it('lists offers from the documentoffers State for ListDocumentOffers, /offers and /documents/:id/offers', async function () {
+    const hub = await makeHub();
+    const fileId = 'ce'.repeat(32);
+    const peerId = '02' + 'bc'.repeat(32);
+    hub._accumulatePeerDocumentInventory({
+      actor: { id: peerId },
+      object: { kind: 'documents', items: [{ id: fileId, name: 'a.txt', purchasePriceSats: 900, published: true }] }
+    }, { name: '10.0.0.3:7777' });
+    const state = hub._state.content.collections[market.COLLECTION];
+    assert.ok(Object.values(state).some((o) => o.documentId === fileId), 'offer lives in the State map');
+    const one = hub._listDocumentOffers(fileId, { public: true });
+    assert.strictEqual(one.type, 'ListDocumentOffersResult');
+    assert.strictEqual(one.documentId, fileId);
+    assert.strictEqual(one.offers.length, 1);
+    assert.strictEqual(one.offers[0].costBasisSats, undefined);
+    assert.ok(hub._listDocumentOffers('').offers.length >= 1);
+    await hub.stop().catch(() => {});
+
+    const off = await makeHub({ accumulatePeerInventories: false, republishWithMarkup: false });
+    const none = off._listDocumentOffers(fileId);
+    assert.deepStrictEqual(none.offers, []);
+    assert.strictEqual(none.documentId, undefined);
+    await off.stop().catch(() => {});
   });
 
   it('keys an inbound seller by its session signer so a reconnect replaces its offers', async function () {

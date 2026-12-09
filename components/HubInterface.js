@@ -2192,8 +2192,9 @@ class HubInterface extends React.Component {
                             void endPassportSession();
                             removeStorageKey('fabric.linkedDevices');
                             removeStorageKey('fabric:documents');
-                            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local && chrome.storage.local.remove) {
-                              chrome.storage.local.remove(['fabric.identity.ext']);
+                            const extStorage = globalThis.chrome && globalThis.chrome.storage && globalThis.chrome.storage.local;
+                            if (extStorage && typeof extStorage.remove === 'function') {
+                              extStorage.remove(['fabric.identity.ext']);
                             }
                           }
                         } catch (e) {}

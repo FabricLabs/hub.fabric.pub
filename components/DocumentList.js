@@ -44,6 +44,7 @@ const {
   LIBRARY_FILTER_OPTIONS,
   filterLibraryDocuments
 } = require('../functions/documentLibraryFilter');
+const { DOCUMENT_TYPE_FILTERS, documentTypeCounts } = require('../functions/documentSearch');
 const t = require('../locales/en');
 
 const dl = t.documents.list;
@@ -99,6 +100,7 @@ function DocumentsPage (props) {
   const [showCreateDoc, setShowCreateDoc] = React.useState(false);
   const [libraryFilter, setLibraryFilter] = React.useState(LIBRARY_FILTER_ALL);
   const [libraryQuery, setLibraryQuery] = React.useState('');
+  const [libraryType, setLibraryType] = React.useState('all');
   const fileInputRef = React.useRef(null);
   const [recentDocId, setRecentDocId] = React.useState(null);
   const [, setNetworkStatusTick] = React.useState(0);
@@ -294,9 +296,10 @@ function DocumentsPage (props) {
   const libraryDocs = Object.values(docsById)
     .filter((d) => d && d.id)
     .sort((a, b) => compareDocumentsByHostOfferThenPurchasePrice(a, b, distributeProposalsState));
-  const docs = filterLibraryDocuments(libraryDocs, libraryFilter, libraryQuery);
+  const docs = filterLibraryDocuments(libraryDocs, libraryFilter, libraryQuery, libraryType);
+  const libraryTypeCounts = documentTypeCounts(libraryDocs);
 
-  const docsResetKey = `${libraryFilter}:${libraryQuery}:${docs.length}:${docs[0] && docs[0].id}:${docs[docs.length - 1] && docs[docs.length - 1].id}`;
+  const docsResetKey = `${libraryFilter}:${libraryType}:${libraryQuery}:${docs.length}:${docs[0] && docs[0].id}:${docs[docs.length - 1] && docs[docs.length - 1].id}`;
   const {
     slice: docsSlice,
     page: docsListActivePage,
@@ -637,6 +640,21 @@ function DocumentsPage (props) {
                 value={libraryFilter}
                 onChange={(e, d) => setLibraryFilter(d.value)}
                 style={{ minWidth: '9em' }}
+              />
+              <Dropdown
+                selection
+                compact
+                aria-label={dl.catalog.typeLabel}
+                options={DOCUMENT_TYPE_FILTERS
+                  .filter(([key]) => key === 'all' || key === libraryType || libraryTypeCounts[key] > 0)
+                  .map(([key]) => ({
+                    key,
+                    value: key,
+                    text: dl.catalog.types[key] + (key === 'all' ? '' : ` (${libraryTypeCounts[key] || 0})`)
+                  }))}
+                value={libraryType}
+                onChange={(e, d) => setLibraryType(d.value)}
+                style={{ minWidth: '8em' }}
               />
               <Button
                 type="button"

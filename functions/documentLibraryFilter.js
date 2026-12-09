@@ -1,16 +1,18 @@
 'use strict';
 
 /**
- * @fileoverview Library filter for the Documents page: which rows to show by
- * origin (private, published, offered by peers) and a name / id / MIME search.
- * Framework free; input rows are the merged `DocumentList` documents
- * (`isLocal`, `isPublished`, `isInventory`, `name`, `id`, `mime`).
+ * Document library (catalog) filters for `DocumentList`. A thin view over
+ * `functions/documentSearch`, the shared definition of document search,
+ * kept for its option list and call shape.
  */
+
+const { documentMatchesCriteria } = require('./documentSearch');
 
 const LIBRARY_FILTER_ALL = 'all';
 const LIBRARY_FILTER_PRIVATE = 'private';
 const LIBRARY_FILTER_PUBLISHED = 'published';
 const LIBRARY_FILTER_PEERS = 'peers';
+
 const LIBRARY_FILTER_OPTIONS = Object.freeze([
   LIBRARY_FILTER_ALL,
   LIBRARY_FILTER_PRIVATE,
@@ -24,25 +26,17 @@ const LIBRARY_FILTER_OPTIONS = Object.freeze([
  * @returns {boolean}
  */
 function matchesLibraryFilter (doc, filter) {
-  if (!doc) return false;
-  switch (filter) {
-    case LIBRARY_FILTER_PRIVATE: return !doc.isPublished && !!doc.isLocal;
-    case LIBRARY_FILTER_PUBLISHED: return !!doc.isPublished;
-    case LIBRARY_FILTER_PEERS: return !doc.isPublished && !doc.isLocal && !!doc.isInventory;
-    default: return true;
-  }
+  return documentMatchesCriteria(doc, { status: filter || LIBRARY_FILTER_ALL });
 }
 
 /**
+ * Every keyword must appear (name, id, sha256, mime, type, peer, price).
  * @param {Object} doc
  * @param {string} query
  * @returns {boolean}
  */
 function matchesLibraryQuery (doc, query) {
-  const q = String(query || '').trim().toLowerCase();
-  if (!q) return true;
-  return [doc.name, doc.id, doc.mime, doc.sha256]
-    .some((v) => typeof v === 'string' && v.toLowerCase().includes(q));
+  return documentMatchesCriteria(doc, { query });
 }
 
 /**
@@ -50,11 +44,13 @@ function matchesLibraryQuery (doc, query) {
  * @param {Object[]} docs
  * @param {string} [filter='all']
  * @param {string} [query='']
+ * @param {string} [type='all'] `DOCUMENT_TYPE_FILTERS` key
  * @returns {Object[]}
  */
-function filterLibraryDocuments (docs, filter, query) {
+function filterLibraryDocuments (docs, filter, query, type) {
   const list = Array.isArray(docs) ? docs : [];
-  return list.filter((d) => matchesLibraryFilter(d, filter) && matchesLibraryQuery(d, query));
+  const criteria = { status: filter || LIBRARY_FILTER_ALL, query, type: type || 'all' };
+  return list.filter((d) => documentMatchesCriteria(d, criteria));
 }
 
 module.exports = {

@@ -8,12 +8,20 @@
  * 0 approves.
  */
 
+const { emojiFingerprint } = require('./pubkeyEmoji');
+
 const APPROVAL_REQUEST = 'fabric-sign-request';
 const APPROVAL_RESULT = 'fabric-sign-result';
 
 function shortKey (hex) {
   const h = String(hex || '').toLowerCase().replace(/[^0-9a-f]/g, '');
   return h.length > 16 ? `${h.slice(0, 8)}…${h.slice(-8)}` : (h || 'unknown');
+}
+
+/** Emoji fingerprint line for a signer key, or null. */
+function keyEmojiLine (hex) {
+  const fp = emojiFingerprint(String(hex || ''));
+  return fp ? `Key emoji: ${fp.emoji}` : null;
 }
 
 function plainText (value, max = 200) {
@@ -43,6 +51,7 @@ function fabricSignApprovalDialog (msg = {}) {
       detail: [
         code ? `Pairing code: ${code}\n\nCheck that the other screen shows the same code. If it doesn’t, cancel.` : null,
         `Signer key ${from}.`,
+        keyEmojiLine(msg.from),
         'Once paired, it can ask this Fabric node to sign for it: sign-ins, shared-wallet signatures, messages. ' +
           'Each request waits for you here unless one of your signer rules answers it. Only pair with a signer you control.'
       ].filter(Boolean).join('\n\n'),
@@ -61,6 +70,7 @@ function fabricSignApprovalDialog (msg = {}) {
       message: `${title}?`,
       detail: [
         `Requested by your linked signer ${who}.`,
+        keyEmojiLine(msg.from),
         summary || null,
         'Only approve if you started this.'
       ].filter(Boolean).join('\n\n'),

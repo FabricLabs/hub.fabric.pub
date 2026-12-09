@@ -91,7 +91,8 @@ function normalizeSiteScope (input) {
  */
 function pairwiseIndex (scope) {
   const digest = sha256(new TextEncoder().encode(`${PAIRWISE_LABEL}\n${String(scope)}`));
-  const index = ((digest[0] << 24) | (digest[1] << 16) | (digest[2] << 8) | digest[3]) & 0x7fffffff;
+  // First four digest bytes, big-endian, top bit cleared (a non-hardened index).
+  const index = ((digest[0] & 0x7f) << 24) | (digest[1] << 16) | (digest[2] << 8) | digest[3];
   return index === 0 ? 1 : index;
 }
 

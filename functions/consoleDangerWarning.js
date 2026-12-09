@@ -152,12 +152,16 @@ function styleFor (kind) {
 }
 
 function legendSegments (body, word, wordRole) {
-  const matched = body.match(new RegExp('^(#+)(\\s*)(' + word + ')(\\s*)(#+)$'));
-  if (!matched) return [{ text: body, role: wordRole }];
+  // `#…# WORD #…#`: the word between runs of `#`, with any spaces. Plain
+  // string checks, so a word with regex characters (`ACHTUNG!`) is literal.
+  const at = body.indexOf(word);
+  const left = at > 0 ? body.slice(0, at) : '';
+  const right = at > 0 ? body.slice(at + word.length) : '';
+  if (!/^#+\s*$/.test(left) || !/^\s*#+$/.test(right)) return [{ text: body, role: wordRole }];
   return [
-    { text: matched[1] + matched[2], role: 'border' },
-    { text: matched[3], role: wordRole },
-    { text: matched[4] + matched[5], role: 'border' }
+    { text: left, role: 'border' },
+    { text: word, role: wordRole },
+    { text: right, role: 'border' }
   ];
 }
 

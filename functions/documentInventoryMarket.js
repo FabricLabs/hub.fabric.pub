@@ -11,6 +11,24 @@
  */
 
 const COLLECTION = 'documentoffers';
+/**
+ * The storage State for peer document offers, shared by Hub and applications:
+ * one map in the Fabric State document at `/collections/documentoffers`, keyed
+ * by `offerRecordId(documentId, peerKey)`. Hub keeps it in `STATE`
+ * (`content.collections.documentoffers`); an application keeps the same map at
+ * the same Fabric path in its own Store. Functions here read and change that
+ * map; mutations can also be collected as RFC 6902 operations (`opts.patch`).
+ */
+const STATE_PATH = '/collections/' + COLLECTION;
+
+/**
+ * JSON Pointer of one offer in the State document.
+ * @param {string} id offer record id
+ * @returns {string}
+ */
+function offerStatePath (id) {
+  return STATE_PATH + '/' + String(id).replace(/~/g, '~0').replace(/\//g, '~1');
+}
 
 // Smallest HTLC that settles on Bitcoin mainnet (dust + claim fee at 1 sat/vB);
 // the literal covers `@fabric/core` pins from before the constant existed.
@@ -259,6 +277,7 @@ function replacePeerOffers (map, peer, items, opts = {}) {
     if (rowKey !== key) continue;
     if (inventoryId && row.inventoryId === inventoryId) continue;
     delete out[id];
+    if (Array.isArray(opts.patch)) opts.patch.push({ op: 'remove', path: offerStatePath(id) });
   }
   const saved = [];
   for (const item of (Array.isArray(items) ? items : [])) {
@@ -266,6 +285,7 @@ function replacePeerOffers (map, peer, items, opts = {}) {
     if (!rec) continue;
     if (inventoryId) rec.inventoryId = inventoryId;
     out[rec.id] = rec;
+    if (Array.isArray(opts.patch)) opts.patch.push({ op: 'add', path: offerStatePath(rec.id), value: rec });
     saved.push(rec);
   }
   return saved;
@@ -333,6 +353,10 @@ function enrichAlias (offer, aliases) {
 }
 
 function offersForDocument (map, documentId, opts) {
+  if (documentId === undefined && map && typeof map === 'object' && Object.prototype.hasOwnProperty.call(map, 'documentId')) {
+    const { map: m, documentId: d, ...rest } = map;
+    return offersForDocument(m, d, rest);
+  }
   const id = normalizeDocumentId(documentId);
   if (!id) return [];
   const options = opts && typeof opts === 'object' ? opts : {};
@@ -431,11 +455,20 @@ function mergeCatalog (localDocs, offers, opts) {
         existing.local !== false ? [localOffer(existing, options.self || {})].filter(Boolean) : []
       ));
       if (Number.isFinite(bestRemote)) existing.bestPeerPriceSats = bestRemote;
+      const best = existing.offers[0];
+      existing.bestPriceSats = best && Number.isFinite(priceSats(best))
+        ? priceSats(best)
+        : existing.purchasePriceSats;
     } else if (options.includeRemoteOnly !== false) {
       byId.set(id, catalogRowFromOffers(id, group));
     }
   }
-  return Array.from(byId.values()).map(omitPrivateMarketFields);
+  const rows = Array.from(byId.values()).map(omitPrivateMarketFields);
+  // `sortBy: 'created'` lists newest first (GoonCitizen catalog order).
+  if (options.sortBy === 'created') {
+    rows.sort((a, b) => String(b.created || '').localeCompare(String(a.created || '')));
+  }
+  return rows;
 }
 
 /**
@@ -532,8 +565,91 @@ function requestConnectedInventories (peer) {
   return { requested: peers.length, peers };
 }
 
+/**
+ * Inventory items this node lists for its own published documents
+ * (outbound `INVENTORY_RESPONSE` rows). Keeps sealed blob fields and
+ * document contract fields.
+ * @param {Array<Object>} docs local document rows
+ * @returns {Array<Object>}
+ */
+function inventoryItemsFromLocal (docs) {
+  return (Array.isArray(docs) ? docs : [])
+    .filter((d) => d && d.published === true && d.local !== false)
+    .map((d) => {
+      const purchasePriceSats = Math.max(0, Math.floor(Number(
+        d.purchasePriceSats != null ? d.purchasePriceSats : d.rateSats
+      ) || 0));
+      const item = {
+        id: d.id,
+        sha256: d.sha256 || d.id,
+        name: d.name || 'document',
+        mime: d.mime || 'application/octet-stream',
+        size: d.size != null ? Number(d.size) : null,
+        purchasePriceSats,
+        rateSats: Math.max(0, Math.floor(Number(d.rateSats != null ? d.rateSats : purchasePriceSats) || 0)),
+        published: true,
+        sealed: d.sealed === true,
+        ...documentContractFields(d)
+      };
+      if (d.merkleRootHex) item.merkleRootHex = String(d.merkleRootHex);
+      if (d.blobTotal != null) item.blobTotal = Number(d.blobTotal);
+      if (d.chunkBytes != null) item.chunkBytes = Number(d.chunkBytes);
+      if (d.documentBlobIndex) item.documentBlobIndex = d.documentBlobIndex;
+      if (Array.isArray(d.blobs) && d.blobs.length) item.blobs = d.blobs;
+      return item;
+    });
+}
+
+/**
+ * A remote-only document described by its cheapest peer offer.
+ * @param {Object} map the offers State map
+ * @param {string} documentId
+ * @param {Object} [opts] `{ aliases }`
+ * @returns {Object|null} `{ document }`
+ */
+function remoteDocument (map, documentId, opts = {}) {
+  const offers = offersForDocument(map, documentId, { aliases: opts.aliases })
+    .filter((o) => o.local !== true);
+  if (!offers.length) return null;
+  const best = offers[0];
+  return {
+    document: omitPrivateMarketFields({
+      id: best.documentId,
+      sha256: best.sha256,
+      name: best.name,
+      mime: best.mime,
+      size: best.size,
+      purchasePriceSats: best.purchasePriceSats,
+      published: true,
+      local: false,
+      peerPubkey: best.peerPubkey,
+      peerAlias: best.peerAlias,
+      peerAddress: best.peerAddress,
+      ...documentContractFields(best)
+    })
+  };
+}
+
+/**
+ * Answer a peer's inventory request with these items (core Peer wire reply).
+ * @param {Object} peer `@fabric/core` Peer
+ * @param {string} originName requesting peer
+ * @param {Array<Object>} items
+ * @param {Object} [opts] `{ allowEmpty }` (default true)
+ * @returns {boolean}
+ */
+function replyInventory (peer, originName, items, opts = {}) {
+  if (!peer || !originName) return false;
+  if (typeof peer._sendLocalInventoryDocumentsWireResponse !== 'function') return false;
+  return peer._sendLocalInventoryDocumentsWireResponse(String(originName), Array.isArray(items) ? items : [], {
+    allowEmpty: opts.allowEmpty !== false
+  });
+}
+
 module.exports = {
   COLLECTION,
+  STATE_PATH,
+  offerStatePath,
   HTLC_MINIMUM_SATS,
   envFlag,
   normalizeDocumentId,
@@ -558,5 +674,8 @@ module.exports = {
   mergeCatalog,
   omitPrivateMarketFields,
   republishDecision,
-  requestConnectedInventories
+  requestConnectedInventories,
+  inventoryItemsFromLocal,
+  remoteDocument,
+  replyInventory
 };

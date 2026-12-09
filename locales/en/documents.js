@@ -78,6 +78,16 @@ module.exports = {
         published: 'Published',
         peers: 'From peers'
       },
+      typeLabel: 'File type',
+      types: {
+        all: 'All types',
+        text: 'Text',
+        image: 'Images',
+        json: 'JSON',
+        'bitcoin-block': 'Bitcoin blocks',
+        'bitcoin-tx': 'Bitcoin transactions',
+        other: 'Other'
+      },
       noMatch: 'No documents match this filter.',
       askPeers: 'Ask peers for files',
       askPeersTitle: 'Request file lists from connected peers',
