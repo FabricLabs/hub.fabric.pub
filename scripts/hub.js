@@ -4,7 +4,7 @@ require('../functions/patchLinkedFabricNodePath');
 
 let loadFabricHomeEnv;
 try {
-  ({ loadFabricHomeEnv } = require('@fabric/core/functions/fabricHomeEnv'));
+  ({ loadFabricHomeEnv } = require('@fabric/core/types/environment'));
 } catch (err) {
   if (err && err.code !== 'MODULE_NOT_FOUND') throw err;
 }

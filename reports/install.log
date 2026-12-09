@@ -1,15 +1,15 @@
 $ npm i --allow-git=all
 npm warn deprecated boolean@3.2.0: Package no longer supported. Contact Support at https://www.npmjs.com/support for more info.
 
-added 1053 packages, and audited 1054 packages in 44s
+added 1043 packages, and audited 1044 packages in 42s
 
-208 packages are looking for funding
+205 packages are looking for funding
   run `npm fund` for details
 
 found 0 vulnerabilities
 npm warn install-scripts 3 packages had install scripts blocked because they are not covered by allowScripts:
 npm warn install-scripts   @fabric/core@0.1.0 (install: node scripts/install-native.js)
-npm warn install-scripts   puppeteer@25.18.1 (postinstall: node install.mjs)
+npm warn install-scripts   puppeteer@26.0.0 (postinstall: node install.mjs)
 npm warn install-scripts   electron-winstaller@5.4.0 (install: node ./script/select-7z-arch.js)
 npm warn install-scripts
 npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.

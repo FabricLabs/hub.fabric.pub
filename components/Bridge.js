@@ -2,7 +2,10 @@
 
 // Dependencies
 const React = require('react');
-const WebSocket = require('isomorphic-ws');
+// isomorphic-ws 5's browser build is an ES module (`export default`), so
+// `require` gets the namespace there and the class itself under Node.
+const isomorphicWs = require('isomorphic-ws');
+const WebSocket = isomorphicWs && isomorphicWs.default ? isomorphicWs.default : isomorphicWs;
 const { applyPatch } = require('fast-json-patch');
 const Actor = require('@fabric/core/types/actor');
 
@@ -68,20 +71,7 @@ const {
   BRIDGE_INBOUND_WIRE_MAX_BYTES,
   FabricTransportSession
 } = require('../functions/fabricTransportSession');
-const { chatTextOf, normalizeP2pChatMessage } = require('../functions/fabricChatNormalize');
-
-/**
- * A per-blob (v2) sealed delivery header, as `functions/documentFileShare.isPerBlobHeader`
- * checks it (that module needs Node crypto, so it stays out of the browser bundle).
- * @param {*} header `htlcFileV1`
- * @returns {boolean}
- */
-function isPerBlobHtlcHeader (header) {
-  const hex64 = (value) => /^[0-9a-f]{64}$/.test(String(value || '').toLowerCase());
-  return !!(header && typeof header === 'object' && Number(header.v) === 2 && header.perBlob === true &&
-    hex64(header.merkleRootHex) && hex64(header.paymentHashHex) &&
-    Number.isSafeInteger(Number(header.blobTotal)) && Number(header.blobTotal) > 0);
-}
+const { chatTextOf, normalizeP2pChatMessage, isRetiredKeyReveal } = require('../functions/fabricChatNormalize');
 
 /** Ping/pong keep genesis parent on browser-originated durable frames. */
 const BRIDGE_PARENT_CHAIN_SKIP = new Set([
@@ -138,6 +128,29 @@ function fabricDebugDescribePayload (data) {
     return o;
   }
   return { kind: typeof data };
+}
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+/**
+ * The page's hostname when `host:port` is another loopback name for the page's
+ * own origin, else null.
+ * @param {string} host
+ * @param {number} port
+ * @param {boolean} secure
+ * @returns {string|null}
+ */
+function loopbackAliasOfPage (host, port, secure) {
+  if (typeof window === 'undefined' || !window.location) return null;
+  const loc = window.location;
+  const pageHost = String(loc.hostname || '').toLowerCase();
+  const wanted = String(host || '').toLowerCase();
+  if (!pageHost || pageHost === wanted) return null;
+  if (!LOOPBACK_HOSTS.has(pageHost) || !LOOPBACK_HOSTS.has(wanted)) return null;
+  const pageSecure = loc.protocol === 'https:';
+  const pagePort = Number(loc.port) || (pageSecure ? 443 : 80);
+  if (pageSecure !== !!secure || pagePort !== Number(port)) return null;
+  return loc.hostname;
 }
 
 /**
@@ -1066,100 +1079,13 @@ class Bridge extends React.Component {
   }
 
   /**
-   * Parse chat content as HTLC_KEY_REVEAL (AES decryption key = HTLC preimage).
-   * @returns {{ settlementId?: string, documentId: string, preimageHex: string, paymentHashHex?: string }|null}
+   * The retired inventory-HTLC sale sent keys as `HTLC_KEY_REVEAL` chat text:
+   * key material, never shown as chat.
+   * @param {string} content
+   * @returns {boolean} true when the text is such a reveal (dropped)
    */
-  _parseHtlcKeyReveal (content) {
-    if (!content || typeof content !== 'string') return null;
-    const trimmed = content.trim();
-    if (!trimmed.startsWith('{')) return null;
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (!parsed || parsed.type !== 'HTLC_KEY_REVEAL') return null;
-      const documentId = parsed.documentId ? String(parsed.documentId) : '';
-      const preimageHex = String(parsed.preimageHex || '').trim().replace(/^0x/i, '');
-      if (!documentId || !/^[0-9a-fA-F]{64}$/.test(preimageHex)) return null;
-      return {
-        settlementId: parsed.settlementId ? String(parsed.settlementId) : undefined,
-        documentId,
-        preimageHex: preimageHex.toLowerCase(),
-        paymentHashHex: parsed.paymentHashHex ? String(parsed.paymentHashHex).toLowerCase() : undefined
-      };
-    } catch (e) {
-      return null;
-    }
-  }
-
-  /**
-   * Apply HTLC_KEY_REVEAL: auto-unlock pending ciphertext when document id matches.
-   * @returns {boolean} true when consumed (even if unlock deferred/failed)
-   */
-  _handleHtlcKeyReveal (content) {
-    const reveal = this._parseHtlcKeyReveal(content);
-    if (!reveal) return false;
-    const docs = this.globalState.documents || {};
-    let targetId = reveal.documentId;
-    if (!docs[targetId] || !docs[targetId].htlcPendingDecrypt) {
-      const alt = Object.keys(docs).find((k) => {
-        const d = docs[k];
-        return d && d.htlcPendingDecrypt && (
-          String(d.id) === reveal.documentId ||
-          String(d.sha256 || '') === reveal.documentId ||
-          String(k) === reveal.documentId
-        );
-      });
-      if (alt) targetId = alt;
-    }
-    const run = async () => {
-      try {
-        const result = await this.unlockHtlcEncryptedDocument(targetId, reveal.preimageHex);
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('htlcKeyRevealApplied', {
-            detail: {
-              documentId: targetId,
-              settlementId: reveal.settlementId,
-              ok: !!(result && result.ok),
-              error: result && result.error
-            }
-          }));
-        }
-      } catch (e) {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('htlcKeyRevealApplied', {
-            detail: {
-              documentId: targetId,
-              settlementId: reveal.settlementId,
-              ok: false,
-              error: e && e.message ? e.message : String(e)
-            }
-          }));
-        }
-      }
-    };
-    // Ciphertext may arrive slightly after the reveal; retry briefly.
-    const tryUnlock = async () => {
-      const doc = this.globalState.documents && this.globalState.documents[targetId];
-      if (doc && doc.htlcPendingDecrypt) {
-        await run();
-        return;
-      }
-      setTimeout(async () => {
-        const again = this.globalState.documents && this.globalState.documents[targetId];
-        if (again && again.htlcPendingDecrypt) await run();
-        else if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('htlcKeyRevealApplied', {
-            detail: {
-              documentId: targetId,
-              settlementId: reveal.settlementId,
-              ok: false,
-              error: notices.htlc.noCiphertext
-            }
-          }));
-        }
-      }, 800);
-    };
-    tryUnlock();
-    return true;
+  _isRetiredKeyReveal (content) {
+    return isRetiredKeyReveal(content);
   }
 
   /**
@@ -1502,8 +1428,7 @@ class Bridge extends React.Component {
         chunks: new Array(total),
         received: 0,
         startedAt: Date.now(),
-        meta: null,
-        htlcFileV1: null
+        meta: null
       };
       this._p2pFileReceivers.set(transferId, state);
     }
@@ -1522,24 +1447,9 @@ class Bridge extends React.Component {
         merkleRootHex: doc.merkleRootHex,
         created: doc.created,
         target: doc.target,
-        htlcSettlement: doc.htlcSettlement,
         deliveryFabricId: doc.deliveryFabricId,
         fileRelayTtl: doc.fileRelayTtl
       };
-      if (doc.htlcFileV1 && Number(doc.htlcFileV1.v) === 1 && doc.htlcFileV1.iv && doc.htlcFileV1.paymentHashHex) {
-        state.htlcFileV1 = doc.htlcFileV1;
-      } else if (doc.htlcFileV1 && Number(doc.htlcFileV1.v) === 2) {
-        // v2: each blob has its own key, wrapped under K. Only the Hub that bought it holds the wraps.
-        // A malformed header or a delivery without its parts could never be opened: drop it.
-        if (!isPerBlobHtlcHeader(doc.htlcFileV1) || !Array.isArray(doc.parts)) {
-          this._p2pFileReceivers.delete(transferId);
-          console.warn('[BRIDGE] Dropping a per-blob delivery with a malformed header or no parts');
-          return;
-        }
-        state.htlcFileV1 = doc.htlcFileV1;
-        state.meta.htlcFileV1 = doc.htlcFileV1;
-        state.meta.parts = doc.parts;
-      }
     }
     state.chunks[index] = doc.contentBase64;
     state.received++;
@@ -1558,35 +1468,6 @@ class Bridge extends React.Component {
     const rawId = state.meta.id;
     const targetId = this._resolveDocumentTargetId(rawId, state.meta);
 
-    if (state.htlcFileV1) {
-      const h = state.htlcFileV1;
-      const perBlob = isPerBlobHtlcHeader(h);
-      this.globalState.documents = this.globalState.documents || {};
-      const existing = this.globalState.documents[targetId] || {};
-      this.globalState.documents[targetId] = {
-        ...existing,
-        ...state.meta,
-        id: targetId,
-        htlcPendingDecrypt: true,
-        htlcPaymentHashHex: String(h.paymentHashHex).toLowerCase(),
-        ...(perBlob
-          ? { htlcPerBlob: true, htlcHubDocumentId: rawId }
-          : { htlcIvBase64: h.iv }),
-        htlcCiphertextBase64: this._uint8ToBase64(merged),
-        receivedFromPeer: true
-      };
-      delete this.globalState.documents[targetId].contentBase64;
-      if (targetId !== rawId && this.globalState.documents[rawId]) delete this.globalState.documents[rawId];
-      this._persistDocuments();
-      window.dispatchEvent(new CustomEvent('globalStateUpdate', {
-        detail: {
-          operation: { op: 'add', path: `/documents/${targetId}`, value: this.globalState.documents[targetId] },
-          globalState: this.globalState
-        }
-      }));
-      return;
-    }
-
     const contentBase64 = this._uint8ToBase64(merged);
     this._storeDocument(targetId, { ...state.meta, id: rawId, contentBase64, receivedFromPeer: true });
     this._persistDocuments();
@@ -1596,133 +1477,6 @@ class Bridge extends React.Component {
         globalState: this.globalState
       }
     }));
-  }
-
-  /**
-   * After inventory HTLC phase 2, ciphertext is stored locally until the buyer supplies the
-   * same 32-byte preimage used for the on-chain hashlock (content key K for sealed docs).
-   * Prefer automatic unlock via HTLC_KEY_REVEAL after payment verification.
-   * @param {string} documentId
-   * @param {string} preimageHex - 64 hex chars
-   * @returns {Promise<{ ok: boolean, error?: string }>}
-   */
-  async unlockHtlcEncryptedDocument (documentId, preimageHex, options = {}) {
-    const id = documentId;
-    const doc = this.globalState.documents && this.globalState.documents[id];
-    if (!doc || !doc.htlcPendingDecrypt) {
-      return { ok: false, error: notices.htlc.notPending };
-    }
-    // Per-blob keys are wrapped on the Hub that bought the copy; the browser never sees them.
-    if (doc.htlcPerBlob) return this.openPurchasedDocumentViaHub(id, preimageHex, options);
-    if (typeof crypto === 'undefined' || !crypto.subtle) {
-      return { ok: false, error: notices.htlc.noWebCrypto };
-    }
-    const preimageU8 = this._hexToUint8(preimageHex);
-    if (!preimageU8) {
-      return { ok: false, error: notices.htlc.badPreimage };
-    }
-    const hashBuf = await crypto.subtle.digest('SHA-256', preimageU8);
-    const hashHex = this._bytesToHex(new Uint8Array(hashBuf)).toLowerCase();
-    const expected = String(doc.htlcPaymentHashHex || '').toLowerCase();
-    if (!expected || hashHex !== expected) {
-      return { ok: false, error: notices.htlc.wrongPreimage };
-    }
-    let iv;
-    let ct;
-    try {
-      iv = this._decodeBase64ToUint8(doc.htlcIvBase64);
-      ct = this._decodeBase64ToUint8(doc.htlcCiphertextBase64);
-    } catch (e) {
-      return { ok: false, error: notices.htlc.badCiphertext };
-    }
-    const key = await crypto.subtle.importKey('raw', preimageU8, { name: 'AES-GCM' }, false, ['decrypt']);
-    let plain;
-    try {
-      plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, tagLength: 128 }, key, ct);
-    } catch (e) {
-      return { ok: false, error: notices.htlc.decryptFailed };
-    }
-    const contentBase64 = this._uint8ToBase64(new Uint8Array(plain));
-    const cleaned = { ...doc };
-    delete cleaned.htlcPendingDecrypt;
-    delete cleaned.htlcPaymentHashHex;
-    delete cleaned.htlcIvBase64;
-    delete cleaned.htlcCiphertextBase64;
-    // _storeDocument merges into the stored record; drop it first so the htlc fields go.
-    this.globalState.documents[id] = cleaned;
-    this._storeDocument(id, { ...cleaned, contentBase64, receivedFromPeer: true });
-    this._persistDocuments();
-    window.dispatchEvent(new CustomEvent('globalStateUpdate', {
-      detail: {
-        operation: { op: 'add', path: `/documents/${id}`, value: this.globalState.documents[id] },
-        globalState: this.globalState
-      }
-    }));
-    return { ok: true };
-  }
-
-  /**
-   * Open a per-blob (v2) purchase through this page's Hub (`OpenPurchasedDocument`), which
-   * holds the wrapped blob keys and the seller's key reveal. Needs the Hub admin token.
-   * @param {string} documentId local document id
-   * @param {string} [preimageHex] the key from the seller's claim, when no reveal arrived
-   * @returns {Promise<{ ok: boolean, error?: string }>}
-   */
-  async openPurchasedDocumentViaHub (documentId, preimageHex, options = {}) {
-    const id = documentId;
-    const doc = this.globalState.documents && this.globalState.documents[id];
-    if (!doc || !doc.htlcPendingDecrypt) return { ok: false, error: notices.htlc.notPending };
-    const adminToken = this._hubIsPageOrigin()
-      ? readHubAdminTokenFromBrowser(options && options.adminToken)
-      : '';
-    if (!adminToken) return { ok: false, error: notices.htlc.openOnBuyingHub };
-    const origin = typeof window !== 'undefined' && window.location && window.location.origin ? window.location.origin : '';
-    if (!origin || typeof fetch !== 'function') return { ok: false, error: notices.htlc.openOnBuyingHub };
-    // The plaintext is stored only under the document key, so it never outlives a lock.
-    if (!this._getDocumentKey()) return { ok: false, error: notices.htlc.unlockIdentity };
-    const params = [{
-      id: doc.htlcHubDocumentId || doc.sha256 || id,
-      adminToken,
-      ...(preimageHex ? { preimageHex: String(preimageHex).trim().toLowerCase() } : {})
-    }];
-    let result;
-    try {
-      const res = await fetch(`${origin}/services/rpc`, {
-        method: 'POST',
-        headers: this._hubJsonRpcHttpHeaders(),
-        body: JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method: 'OpenPurchasedDocument', params })
-      });
-      const body = await res.json().catch(() => null);
-      result = body && body.result;
-    } catch (e) {
-      return { ok: false, error: e && e.message ? e.message : String(e) };
-    }
-    if (!result || result.status !== 'success' || !result.document || !result.document.contentBase64) {
-      return { ok: false, error: (result && result.message) || notices.htlc.decryptFailed };
-    }
-    // The identity may have locked while the Hub answered: keep the copy pending to retry after unlock.
-    if (!this._getDocumentKey()) return { ok: false, error: notices.htlc.unlockIdentity };
-    const cleaned = { ...doc };
-    for (const k of Object.keys(cleaned)) {
-      if (k.startsWith('htlc')) delete cleaned[k];
-    }
-    delete cleaned.parts;
-    this.globalState.documents[id] = cleaned;
-    this._storeDocument(id, {
-      ...cleaned,
-      mime: result.document.mime || cleaned.mime,
-      size: result.document.size,
-      contentBase64: result.document.contentBase64,
-      receivedFromPeer: true
-    });
-    this._persistDocuments();
-    window.dispatchEvent(new CustomEvent('globalStateUpdate', {
-      detail: {
-        operation: { op: 'add', path: `/documents/${id}`, value: this.globalState.documents[id] },
-        globalState: this.globalState
-      }
-    }));
-    return { ok: true };
   }
 
   _persistMessages () {
@@ -2179,8 +1933,11 @@ class Bridge extends React.Component {
 
       const proto = (url.protocol || '').replace(':', '');
       const secure = proto === 'https' || proto === 'wss';
-      const host = url.hostname;
       const port = url.port ? Number(url.port) : (secure ? 443 : 80);
+      // `localhost` and `127.0.0.1` are different origins: a page on one that
+      // opens the Hub socket on the other is refused by the Hub's Origin check.
+      // When both name this machine on the page's port, use the page's name.
+      const host = loopbackAliasOfPage(url.hostname, port, secure) || url.hostname;
       if (!host || !port || Number.isNaN(port)) return null;
 
       const authority = (secure ? 'wss' : 'ws') + `://${host}:${port}`;
@@ -2483,7 +2240,7 @@ class Bridge extends React.Component {
     if (fp) meta.fabricPeerId = fp;
 
     try {
-      const pkHex = typeof this.getHtlcRefundPublicKeyHex === 'function' ? this.getHtlcRefundPublicKeyHex() : null;
+      const pkHex = this.getCompressedPublicKeyHex();
       if (pkHex && /^[0-9a-fA-F]{66}$/.test(String(pkHex).trim())) {
         meta.publicKeyHex = String(pkHex).trim().toLowerCase();
       } else if (key && key.pubkey && /^[0-9a-fA-F]{64,66}$/.test(String(key.pubkey).trim())) {
@@ -3075,7 +2832,7 @@ class Bridge extends React.Component {
             const normalized = normalizeP2pChatMessage(payload, { defaultActorId: peerId });
             const text = chatTextOf(normalized || payload);
             const trimmed = typeof text === 'string' ? text.trim() : '';
-            if (this._handleHtlcKeyReveal(trimmed)) break;
+            if (this._isRetiredKeyReveal(trimmed)) break;
             const proposal = this._parseDistributeProposal(trimmed, payload);
             if (proposal) {
               this._storeDistributeProposal(proposal);
@@ -3715,10 +3472,10 @@ class Bridge extends React.Component {
    * @returns {boolean|null} - True if valid, false if invalid, null on error
    */
   /**
-   * Compressed secp256k1 public key (hex) for the local identity — used as buyer refund key in inventory P2TR HTLCs.
+   * Compressed secp256k1 public key (hex) of the local identity.
    * @returns {string|null}
    */
-  getHtlcRefundPublicKeyHex () {
+  getCompressedPublicKeyHex () {
     const k = this.settings.signingKey;
     if (!k || !k.public || typeof k.public.encodeCompressed !== 'function') return null;
     try {
@@ -4226,9 +3983,6 @@ class Bridge extends React.Component {
                   }));
                 }
               }
-              if (result && typeof result === 'object' && result.type === 'ConfirmInventoryHtlcPaymentResult') {
-                window.dispatchEvent(new CustomEvent('inventoryHtlcConfirmResult', { detail: result }));
-              }
               this.mergeCreateDocumentRpcResult(result);
               if (result && typeof result === 'object' && (result.type === 'ClaimPurchaseResult' || (result.status === 'error' && result.documentId))) {
                 const docId = result.documentId;
@@ -4509,10 +4263,10 @@ class Bridge extends React.Component {
             if (parsed && Message.typeEquals(parsed.type, P2P_FILE_SEND) && parsed.object) {
               const doc = parsed.object;
               if (doc.id && doc.contentBase64) {
+                // Retired sealed deliveries cannot be opened by the chunk assembler.
+                if (doc.htlcFileV1 || doc.sealedPart) break;
                 if (doc.part && doc.part.transferId != null && doc.part.total != null) {
                   this._handleP2pFileChunk(doc, doc.part);
-                } else if (doc.htlcFileV1) {
-                  this._handleP2pFileChunk(doc, { transferId: `${doc.id}:${doc.merkleRootHex || 'whole'}`, index: 0, total: 1 });
                 } else {
                   const targetId = this._resolveDocumentTargetId(doc.id, doc);
                   this._storeDocument(targetId, { ...doc, receivedFromPeer: true });
@@ -4673,7 +4427,7 @@ class Bridge extends React.Component {
             const normalizedChat = normalizeP2pChatMessage(chat);
             if (!normalizedChat) break;
             const content = chatTextOf(normalizedChat);
-            if (this._handleHtlcKeyReveal(content)) break;
+            if (this._isRetiredKeyReveal(content)) break;
             const proposal = this._parseDistributeProposal(content, normalizedChat);
             if (proposal) {
               this._storeDistributeProposal(proposal);
@@ -4724,7 +4478,7 @@ class Bridge extends React.Component {
             const rawChat = JSON.parse(message.body);
             const chat = normalizeP2pChatMessage(rawChat) || rawChat;
             const content = chatTextOf(chat);
-            if (this._handleHtlcKeyReveal(content)) break;
+            if (this._isRetiredKeyReveal(content)) break;
             // Check for Distribute Proposal (structured JSON in chat content)
             const proposal = this._parseDistributeProposal(content, chat);
             if (proposal) {
@@ -6663,7 +6417,8 @@ class Bridge extends React.Component {
    * {@code webrtc:<signalingId>} hops use the data channel instead of TCP RPC.
    * @param {string|{id,address}} idOrAddress - Direct Fabric connection (next hop); use with `options.inventoryTarget` when that hop is a relay.
    * @param {string} kind - Inventory kind, defaults to 'documents'.
-   * @param {Object} [options] - Optional `{ buyerRefundPublicKey, htlcLocktimeBlocks?, htlcAmountSats?, inventoryTarget?, inventoryRelayTtl? }`.
+   * @param {Object} [options] - Optional `{ inventoryTarget?, inventoryRelayTtl? }`. Priced documents are
+   *   bought through a document exchange (the Hub's market agent), not from this reply.
    *   `inventoryTarget` = seller’s Fabric id when `idOrAddress` is only the relay. `inventoryRelayTtl` caps relay hops (default 6, max 16).
    */
   sendPeerInventoryRequest (idOrAddress, kind = 'documents', options = {}) {
@@ -6693,24 +6448,6 @@ class Bridge extends React.Component {
       } catch (_) {}
     } catch (error) {
       console.error('[BRIDGE]', 'Error sending RequestPeerInventory:', safeIdentityErr(error));
-    }
-  }
-
-  /**
-   * After funding an inventory HTLC P2TR output, confirm with the seller hub to start phase 2 (document transfer).
-   * @param {string} settlementId
-   * @param {string} txid
-   */
-  sendConfirmInventoryHtlcPayment (settlementId, txid) {
-    const sid = String(settlementId || '').trim();
-    const tx = String(txid || '').trim();
-    if (!sid || !tx) return;
-    try {
-      const payload = { method: 'ConfirmInventoryHtlcPayment', params: [{ settlementId: sid, txid: tx }] };
-      const message = Message.fromVector(['JSONCall', JSON.stringify(payload)]);
-      this.sendSignedMessage(message.toBuffer());
-    } catch (error) {
-      console.error('[BRIDGE]', 'Error sending ConfirmInventoryHtlcPayment:', safeIdentityErr(error));
     }
   }
 

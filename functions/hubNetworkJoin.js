@@ -108,7 +108,7 @@ function profileToSettings (profile, opts = {}) {
   const network = String((p.bitcoin && p.bitcoin.network) || p.network || '').trim().toLowerCase();
   if (!network) throw new Error('profile has no Bitcoin network');
   if (opts.network && String(opts.network).toLowerCase() !== network) {
-    throw new Error(`profile is for ${network}; this Hub runs ${opts.network}`);
+    throw new Error(`profile is for ${network}; this Fabric node runs ${opts.network}`);
   }
   const addnodes = parseHostPortList((p.bitcoin && p.bitcoin.addnode) || []);
   const peers = parseHostPortList((p.fabric && p.fabric.peers) || []);

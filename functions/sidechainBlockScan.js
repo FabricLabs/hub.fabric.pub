@@ -4,7 +4,7 @@ const { SATS_PER_BTC } = require('../constants');
 
 let fabricHallmark = null;
 try {
-  fabricHallmark = require('@fabric/core/functions/fabricHallmark');
+  fabricHallmark = require('@fabric/core/types/hallmark');
 } catch (_) {
   fabricHallmark = null;
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Link local @fabric/core and @fabric/http into this repo (Electron/desktop and node hub).
-# Defaults match a typical layout: ~/fabric-clean and ~/fabric-http.
+# Defaults match a typical layout: ~/fabric and ~/fabric-http.
 #
 # Usage:
 #   npm run link:fabric
@@ -9,13 +9,13 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-CORE="${FABRIC_CORE:-$HOME/fabric-clean}"
+CORE="${FABRIC_CORE:-$HOME/fabric}"
 HTTP="${FABRIC_HTTP:-$HOME/fabric-http}"
 
 for d in "$CORE" "$HTTP"; do
   if [[ ! -d "$d" ]]; then
     echo "[link-fabric] ERROR: directory not found: $d" >&2
-    echo "[link-fabric] Set FABRIC_CORE and FABRIC_HTTP, or clone to ~/fabric-clean and ~/fabric-http" >&2
+    echo "[link-fabric] Set FABRIC_CORE and FABRIC_HTTP, or clone to ~/fabric and ~/fabric-http" >&2
     exit 1
   fi
   if [[ ! -f "$d/package.json" ]]; then

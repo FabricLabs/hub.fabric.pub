@@ -192,12 +192,12 @@ describe('Formative Vision Integration', function () {
     assert.strictEqual(typeof res.body.node.cpu.cores, 'number');
   });
 
-  it('inventory HTLC seller reveal remains admin-gated for non-admin callers', async function () {
+  it('document exchange records remain admin-gated for non-admin callers', async function () {
     const result = await rpc({
       hostname: host,
       port: httpPort,
-      method: 'GetInventoryHtlcSellerReveal',
-      params: [{ settlementId: 'vision-test-settlement' }]
+      method: 'ListDocumentExchanges',
+      params: [{}]
     });
     assert.ok(result && typeof result === 'object');
     assert.strictEqual(result.status, 'error');

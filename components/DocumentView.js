@@ -141,9 +141,6 @@ function DocumentDetail (props) {
   const [purchasedContent, setPurchasedContent] = React.useState(null);
   const [contractPayTx, setContractPayTx] = React.useState(null);
 
-  const [htlcPreimageHex, setHtlcPreimageHex] = React.useState('');
-  const [htlcUnlockBusy, setHtlcUnlockBusy] = React.useState(false);
-  const [htlcUnlockError, setHtlcUnlockError] = React.useState(null);
   const [tombstoneOpen, setTombstoneOpen] = React.useState(false);
   const [tombstoneBusy, setTombstoneBusy] = React.useState(false);
   const [tombstoneError, setTombstoneError] = React.useState(null);
@@ -300,12 +297,6 @@ function DocumentDetail (props) {
     setPeerOfferError(null);
     setPeerOfferSuccess(null);
   }, [id]);
-
-  React.useEffect(() => {
-    setHtlcPreimageHex('');
-    setHtlcUnlockError(null);
-    setHtlcUnlockBusy(false);
-  }, [id, doc?.htlcPendingDecrypt]);
 
   // Listen for pay-to-distribute invoice; show payment step when it matches this document
   React.useEffect(() => {
@@ -680,33 +671,7 @@ function DocumentDetail (props) {
     setUnlocked(true);
   }, [doc, id, decryptedContent, props.hasDocumentKey, props.onGetDecryptedContent, props.onRequestUnlock]);
 
-  // `viaHub`: a per-blob copy opened by the Hub with the seller's key reveal it already holds.
-  const handleHtlcPreimageUnlock = React.useCallback(async (viaHub) => {
-    if (!doc || !doc.htlcPendingDecrypt || typeof props.onUnlockHtlcDocument !== 'function') return;
-    setHtlcUnlockBusy(true);
-    setHtlcUnlockError(null);
-    try {
-      // The prop token first, so a Hub-open works when browser storage holds none.
-      const unlockOptions = { adminToken: readHubAdminTokenFromBrowser(props.adminToken) };
-      const r = viaHub === true
-        ? await props.onUnlockHtlcDocument(id, '', unlockOptions)
-        : await props.onUnlockHtlcDocument(id, htlcPreimageHex.trim(), unlockOptions);
-      if (!r || !r.ok) {
-        setHtlcUnlockError((r && r.error) || dv.keyUnlock.failed);
-      } else {
-        setHtlcPreimageHex('');
-        setUnlocked(false);
-        setDecryptedContent(null);
-      }
-    } catch (e) {
-      setHtlcUnlockError((e && e.message) || dv.keyUnlock.failed);
-    } finally {
-      setHtlcUnlockBusy(false);
-    }
-  }, [doc, id, htlcPreimageHex, props.onUnlockHtlcDocument, props.adminToken]);
-
   const isEncrypted = !!(doc && doc.contentEncrypted);
-  const isHtlcPendingDecrypt = !!(doc && doc.htlcPendingDecrypt);
   const name = (doc && doc.name) || id;
   const mime = (doc && doc.mime) || 'application/octet-stream';
   const created = doc && doc.created ? new Date(doc.created).toLocaleString() : '';
@@ -718,8 +683,8 @@ function DocumentDetail (props) {
   const storageContractId = doc && doc.storageContractId;
   const docPurchasePriceSats = doc && doc.purchasePriceSats;
   const canPurchase = !!(doc && isPublishedInStore && docPurchasePriceSats && docPurchasePriceSats > 0);
-  /** Encrypted body (not HTLC preimage flow) requires an unlocked identity key to publish or decrypt. */
-  const needsIdentityKeyForEncryptedBody = !!(doc && isEncrypted && !isHtlcPendingDecrypt && !props.hasDocumentKey);
+  /** An encrypted body needs an unlocked identity key to publish or decrypt. */
+  const needsIdentityKeyForEncryptedBody = !!(doc && isEncrypted && !props.hasDocumentKey);
   const fabricPeerId = props.bridgeRef?.current?.networkStatus?.fabricPeerId
     || props.bridgeRef?.current?.lastNetworkStatus?.fabricPeerId
     || null;
@@ -1400,67 +1365,21 @@ function DocumentDetail (props) {
               </div>
               <div><strong>{dv.details.type}</strong> {mime}</div>
               <div><strong>{dv.details.size}</strong> {doc && doc.size != null ? dv.details.sizeBytes(doc.size) : ''}</div>
-              {isHtlcPendingDecrypt && (
-                <Message info style={{ marginTop: '0.75em' }}>
-                  <Message.Header>{dv.keyUnlock.title}</Message.Header>
-                  <p style={{ margin: '0.5em 0 0.75em', fontSize: '0.95em' }}>
-                    {doc.htlcPerBlob ? dv.keyUnlock.perBlobBody : dv.keyUnlock.body}
-                  </p>
-                  {doc.htlcPerBlob && (hubAdminTokenPresent ? (
-                    <Button
-                      size="small"
-                      primary
-                      loading={htlcUnlockBusy}
-                      disabled={htlcUnlockBusy}
-                      title={dv.keyUnlock.openViaHubTitle}
-                      onClick={() => handleHtlcPreimageUnlock(true)}
-                      style={{ marginBottom: '0.75em' }}
-                    >
-                      <Icon name="server" />
-                      {dv.keyUnlock.openViaHub}
-                    </Button>
-                  ) : (
-                    <p style={{ margin: '0 0 0.75em', fontSize: '0.9em', color: '#666' }}>{dv.keyUnlock.perBlobNoToken}</p>
-                  ))}
-                  {doc.htlcPaymentHashHex && (
-                    <div style={{ fontSize: '0.88em', marginBottom: '0.5em', wordBreak: 'break-all' }}>
-                      <strong>{dv.keyUnlock.paymentHash}</strong> <code>{doc.htlcPaymentHashHex}</code>
-                    </div>
-                  )}
-                  <label htmlFor="document-unlock-key" style={{ display: 'block', fontWeight: 600, marginBottom: '0.35em' }}>
-                    {dv.keyUnlock.keyLabel}
-                  </label>
-                  <Input
-                    fluid
-                    id="document-unlock-key"
-                    placeholder={dv.keyUnlock.keyPlaceholder}
-                    value={htlcPreimageHex}
-                    onChange={(e, d) => setHtlcPreimageHex((d && d.value) != null ? d.value : e.target.value)}
-                    style={{ marginBottom: '0.5em' }}
-                  />
-                  <Button
-                    size="small"
-                    primary
-                    loading={htlcUnlockBusy}
-                    disabled={!TXID_HEX_64.test(htlcPreimageHex.trim())}
-                    title={dv.keyUnlock.buttonTitle}
-                    onClick={() => handleHtlcPreimageUnlock(false)}
-                  >
-                    <Icon name="key" />
-                    {dv.keyUnlock.button}
+              {doc?.htlcPendingDecrypt && doc.htlcCiphertextBase64 && (
+                <Message warning size="small">
+                  <Message.Header>{dv.legacyPurchase.title}</Message.Header>
+                  <p>{dv.legacyPurchase.body}</p>
+                  {doc.htlcPerBlob && <p>{dv.legacyPurchase.perBlob}</p>}
+                  <Button size="small" onClick={() => {
+                    const url = URL.createObjectURL(new Blob([JSON.stringify(doc)], { type: 'application/json' }));
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = `${id}-legacy-purchase.json`;
+                    link.click();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  }}>
+                    <Icon name="download" /> {dv.legacyPurchase.export}
                   </Button>
-                  {htlcUnlockError && (
-                    <div style={{ marginTop: '0.5em', color: '#9f3a38', fontSize: '0.9em' }} role="alert">{htlcUnlockError}</div>
-                  )}
-                  <details className="hub-developer-details" style={{ marginTop: '0.75em', fontSize: '0.9em', color: '#666' }}>
-                    <summary>{tc.developerDetails}</summary>
-                    <p style={{ margin: '0.35em 0' }}>{dv.keyUnlock.devIntro}</p>
-                    <ul style={{ margin: '0 0 0.5em 1.25em', padding: 0 }}>
-                      <li>{dv.keyUnlock.devSealed}</li>
-                      <li>{dv.keyUnlock.devLegacy}</li>
-                    </ul>
-                    <p style={{ margin: 0 }}>{dv.keyUnlock.devHelpers}</p>
-                  </details>
                 </Message>
               )}
               {isEncrypted && !contentBase64 && (

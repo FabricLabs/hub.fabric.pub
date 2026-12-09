@@ -74,10 +74,10 @@ const OPERATIONS = Object.freeze([
     reason: 'The Hub contributes one coin per proposal.'
   },
   {
-    id: 'inventoryHtlc',
+    id: 'documentExchangeHtlc',
     role: 'sender',
     status: STATUS.NOT_APPLICABLE,
-    description: 'Funding a document inventory HTLC.',
+    description: 'Funding a document exchange HTLC.',
     reason: 'The payee is a script, not a receiver wallet that could contribute.'
   },
   {

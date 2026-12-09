@@ -8,14 +8,14 @@
 
 let bridge = null;
 try {
-  bridge = require('@fabric/core/functions/executionRunBridge');
+  bridge = require('@fabric/core/types/program');
 } catch (_) {
   bridge = null;
 }
 
 function _bridge () {
   if (!bridge) {
-    throw new Error('@fabric/core/functions/executionRunBridge required — npm run link:fabric');
+    throw new Error('@fabric/core/types/program required — npm run link:fabric');
   }
   return bridge;
 }

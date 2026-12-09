@@ -10,7 +10,7 @@ const Message = require('@fabric/core/types/message');
 const Delegation = require('@fabric/core/types/delegation');
 const { FIXTURE_SEED } = require('@fabric/core/constants');
 const { importSeed, deriveAccount } = require('@fabric/core/types/key').Accounts;
-const { createChallenge, verifyAssertion } = require('@fabric/core/functions/passport');
+const { createChallenge, verifyAssertion } = require('@fabric/core/types/passport');
 const HubDelegation = require('../services/delegation');
 
 const MASTER = importSeed(FIXTURE_SEED);

@@ -1,9 +1,7 @@
 # Upstream alignment (Hub, `@fabric/http`, `@fabric/core`)
-
 Downstream applications inherit Hub as the browser gateway and operator shell. For a coordinated major release, align these layers and **delete duplicated code** downstream by importing from `@fabric/hub` instead.
 
 ## Downstream Hub subclass
-
 Some applications **subclass Hub** (e.g. compose `services/hub.js` and mount extra HTTP/routes). Prefer matching Hub SPA routes rather than forking them:
 
 | Path | Component |
@@ -28,7 +26,7 @@ REST **`/sessions`** is unchanged. See **`package.json` → `exports`**. Layers:
 | Delegation + desktop auth | `functions/fabricDelegation.js`, `functions/fabricDesktopAuth.js` — **package exports** `@fabric/hub/functions/fabricDesktopAuth`, `…/fabricDelegation`; delegation (linked signers) is `@fabric/core` `types/delegation` + `@fabric/http` `fabricDelegate*`, mounted by `functions/fabricDelegateHub` | Custom session/sign REST, duplicate RPC names, `path.join(hubRoot, …)` deep-requires |
 | UI shell | `HubInterface`, `DelegationSigningModal`, `SettingsHome`, `SecurityHome`, `SecuritySessionHome` — **`/settings`**, **`/settings/security`**, **`/sessions/:id`**; **`/sessions`**, **`/security`** → **`/settings/security`** | Duplicate routes / modals |
 | Electron | `scripts/desktop.js`, `scripts/desktop-preload.js` | Native `dialog` flows; duplicate protocol handling |
-| Exports | `package.json` `exports`: `./services/hub.js`, `./services/fabric`, `./services/email`, `./components/HubInterface`, `./components/DelegationSigningModal`, `./components/SettingsHome`, `./components/SecuritySessionHome`, `./types/LightningChannel`, `./functions/fabricDelegation` (+ Local), identity/auth mounts | — |
+| Exports | `package.json` `exports`: `./services/hub.js`, `./services/fabric`, `./services/email`, `./components/HubInterface`, `./components/DelegationSigningModal`, `./components/SettingsHome`, `./types/LightningChannel`, `./functions/fabricDelegation` (+ Local), identity/auth mounts | — |
 
 - **Delegation** — HTTP: `GET /sessions`, `GET /sessions/:sessionId/delegation/audit`, `GET|DELETE /sessions/:id`; RPC `PostDelegationSignatureMessage`, `GetDelegationSignatureMessage`, `ResolveDelegationSignatureMessage` (resolve uses delegation **sessionId** in params as capability; not limited to loopback). Downstream apps that own password `GET /sessions` may mount audit + DELETE via `mountFabricDelegationHttp({ mountSessionsList: false })`.
 - **Hub service** — `services/hub.js` registers routes, JSON-RPC, WebSocket methods, optional `spaFallback` for SPA refresh.
@@ -52,9 +50,9 @@ REST **`/sessions`** is unchanged. See **`package.json` → `exports`**. Layers:
 
 | Surface | Core module | Hub facade / consumer |
 |---------|-------------|------------------------|
-| Logical sidechain document | `@fabric/core/functions/sidechainState` | `functions/sidechainState.js` (re-export) |
+| Logical sidechain document | `@fabric/core/types/chain` `Chain.sidechain` | core `types/chain.js` |
 | Accept `CONTRACT_PUBLISH` → `sidechains/<id>/` + parent `/namespaces/<id>` seal | `@fabric/core/functions/contractStatechains` | `functions/contractStatechains.js` |
-| Beacon k-of-n epoch Schnorr rounds | `@fabric/core/functions/beaconFederationSigning` | `functions/beaconFederationSigning.js` |
+| Beacon k-of-n epoch Schnorr rounds | `@fabric/core/types/beacon` | `functions/beaconFederationSigning.js` |
 | Contract-namespace tip Schnorr (`ContractStateTip`) | `@fabric/core/functions/contractStateSigning` | `functions/contractStateSigning.js` — **update Hub docs/RPC if tip kind changes** |
 | Contract Taproot failover ladder (`after`/`until`/migrate) | `@fabric/core/types/policy` | `functions/federationVault.js` (re-export); Beacon treasury via `toAddress(spendLadder)` |
 | Shared outer / body / activity type catalogs | `@fabric/core/functions/applicationNamespaces` | Hub + application message-type modules |

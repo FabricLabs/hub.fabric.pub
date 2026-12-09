@@ -5,8 +5,8 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 
-const sidechainState = require('../functions/sidechainState');
-const contractStatechains = require('../functions/contractStatechains');
+const sidechainState = require('@fabric/core/types/chain').sidechain;
+const contractStatechains = require('@fabric/core/types/contract').sidechain;
 const beaconFederationSigning = require('../functions/beaconFederationSigning');
 const DistributedExecution = require('../functions/fabricDistributedExecution');
 const Key = require('@fabric/core/types/key');

@@ -11,7 +11,7 @@ const HUB_STATUS_LABELS = Object.freeze({
   restarting: 'Restarting after a crash…',
   stopping: 'Stopping…',
   stopped: 'Stopped',
-  external: 'Using the Hub already running on this computer'
+  external: 'Using the Fabric node already running on this computer'
 });
 
 /**
@@ -68,7 +68,7 @@ function lightningStatusLine (lightning) {
  * @returns {string[]}
  */
 function trayStatusLines (input = {}) {
-  const lines = [`Hub: ${hubStatusLabel(input.hubStatus)}`];
+  const lines = [`Fabric node: ${hubStatusLabel(input.hubStatus)}`];
   if (input.hubStatus !== 'running' && input.hubStatus !== 'external') return lines;
   const p2p = input.peering && input.peering.p2p;
   if (p2p && typeof p2p === 'object') {

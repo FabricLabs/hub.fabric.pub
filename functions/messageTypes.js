@@ -23,7 +23,7 @@ const {
 
 let appNs = null;
 try {
-  appNs = require('@fabric/core/functions/applicationNamespaces');
+  appNs = require('@fabric/core/types/contract').namespaces;
 } catch (_) {
   appNs = null;
 }

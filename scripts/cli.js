@@ -42,6 +42,7 @@ Setup options:
   --name <name>              Node name (default Hub)
   --preset <id>              local-dev, signet, pruned, full, low-bandwidth
   --network <name>           Override the preset's network (regtest, signet, testnet, mainnet)
+  --listen / --no-listen     Accept inbound Bitcoin P2P. A seed checkout stays on unless --no-listen
   --bitcoin-rpc <url>        Use your own bitcoind, e.g. http://user:pass@127.0.0.1:8332
   --lightning                Also run Core Lightning (needs the Hub's own bitcoind)
   --lightning-socket <path>  Use your own Core Lightning RPC socket
@@ -67,6 +68,7 @@ const OPTIONS = {
   name: { type: 'string' },
   preset: { type: 'string' },
   network: { type: 'string' },
+  listen: { type: 'boolean' },
   'bitcoin-rpc': { type: 'string' },
   lightning: { type: 'boolean' },
   'lightning-socket': { type: 'string' },
@@ -105,12 +107,81 @@ function resolveDataDir (flags = {}, env = process.env, cwd = process.cwd()) {
   return path.join(env.HOME || os.homedir(), '.fabric', 'hub');
 }
 
+function coreEnvironment () {
+  try {
+    return require('@fabric/core/types/environment');
+  } catch (err) {
+    if (err && err.code !== 'MODULE_NOT_FOUND') throw err;
+    return null;
+  }
+}
+
+/**
+ * Fill missing `FABRIC_*` keys from `~/.fabric/env` when this core exports the helper.
+ * Older cores export `Environment` without it; `scripts/hub.js` skips the same way.
+ * @param {Object} [environment]
+ */
+function loadFabricHomeEnv (environment) {
+  const env = arguments.length ? environment : coreEnvironment();
+  if (env && typeof env.loadFabricHomeEnv === 'function') env.loadFabricHomeEnv();
+}
+
+function hubAdminTokenPath (env = process.env) {
+  const file = env && env.FABRIC_HUB_ADMIN_TOKEN_FILE;
+  if (file && String(file).trim()) return String(file).trim();
+  return path.join(env.HOME || os.homedir(), '.fabric', 'hub-admin-token');
+}
+
+function writeHubAdminToken (token) {
+  const environment = coreEnvironment();
+  if (environment && typeof environment.writeHubAdminToken === 'function') {
+    return environment.writeHubAdminToken(token);
+  }
+  const line = String(token || '').trim();
+  if (!line) throw new CliError('admin token is empty');
+  const file = hubAdminTokenPath();
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, line + '\n', { encoding: 'utf8', mode: 0o600 });
+  try { fs.chmodSync(file, 0o600); } catch (_) {}
+  return file;
+}
+
+function readHubAdminToken (env = process.env) {
+  const environment = coreEnvironment();
+  if (environment && typeof environment.readHubAdminToken === 'function') {
+    return environment.readHubAdminToken(env);
+  }
+  const direct = String((env && (env.FABRIC_HUB_ADMIN_TOKEN || env.FABRIC_ADMIN_TOKEN)) || '').trim();
+  if (direct) return { token: direct, source: 'env' };
+  const file = hubAdminTokenPath(env);
+  try {
+    if (fs.existsSync(file)) {
+      const line = fs.readFileSync(file, 'utf8').trim().split(/\r?\n/)[0];
+      if (line) return { token: line, source: 'home', path: file };
+    }
+  } catch (_) {}
+  return { token: '', source: null };
+}
+
+function mintHubAdminToken (key) {
+  const environment = coreEnvironment();
+  if (environment && typeof environment.mintHubAdminToken === 'function') {
+    return environment.mintHubAdminToken(key);
+  }
+  const Token = require('@fabric/core/types/token');
+  return new Token({
+    capability: 'OP_IDENTITY',
+    issuer: key,
+    subject: 'admin'
+  }).toSignedString();
+}
+
 /** Run from the data directory: the Hub resolves its stores and binaries against it. */
 function enterDataDir (dataDir) {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   process.chdir(dataDir);
   if (!process.env.FABRIC_HUB_APP_ROOT) process.env.FABRIC_HUB_APP_ROOT = PACKAGE_ROOT;
-  require('@fabric/core/functions/fabricHomeEnv').loadFabricHomeEnv();
+  loadFabricHomeEnv();
 }
 
 function hubStoreDir (settings, dataDir) {
@@ -342,8 +413,12 @@ class Prompter {
  * @param {Prompter} ask
  * @returns {Promise<{ body: Object, saveToken: boolean, binaries: boolean }>}
  */
-async function collectSetupAnswers (flags, ask) {
-  const { HUB_BITCOIN_PRESETS } = require('../libs/hub-operator/hubBitcoinSetup');
+async function collectSetupAnswers (flags, ask, checkoutBitcoin) {
+  const {
+    HUB_BITCOIN_PRESETS,
+    bitcoinP2pPort,
+    checkoutIsBitcoinSeed
+  } = require('../libs/hub-operator/hubBitcoinSetup');
   const presetIds = Object.keys(HUB_BITCOIN_PRESETS);
 
   const name = flags.name || await ask.text('Node name', 'Hub');
@@ -355,6 +430,14 @@ async function collectSetupAnswers (flags, ask) {
   }
   const preset = HUB_BITCOIN_PRESETS[presetId];
   const network = flags.network || preset.network;
+  let listen;
+  if (flags.listen !== undefined) {
+    listen = !!flags.listen;
+  } else {
+    const port = bitcoinP2pPort(checkoutBitcoin, network);
+    const seed = checkoutIsBitcoinSeed(checkoutBitcoin);
+    listen = await ask.yes(`Accept inbound Bitcoin P2P on ${port}?`, seed ? true : !!preset.listen);
+  }
 
   let external = flags['bitcoin-rpc'] ? parseBitcoinRpc(flags['bitcoin-rpc']) : null;
   if (!external && !flags.yes) {
@@ -400,6 +483,7 @@ async function collectSetupAnswers (flags, ask) {
     BITCOIN_NETWORK: network,
     BITCOIN_MANAGED: bitcoinManaged,
     BITCOIN_PRESET: presetId,
+    BITCOIN_LISTEN: listen,
     LIGHTNING_MANAGED: lightningManaged,
     DISK_ALLOCATION_MB: Math.max(1, parseInt(flags.disk, 10) || 1024),
     COST_PER_BYTE_SATS: flags['cost-per-byte'] != null ? Math.max(0, parseFloat(flags['cost-per-byte']) || 0) : 0.01
@@ -417,15 +501,56 @@ async function collectSetupAnswers (flags, ask) {
   return { body, saveToken, binaries };
 }
 
-function describeSetup (config) {
+function describeLightning (config, lightning) {
+  const stub = !!(lightning && lightning.stub === true);
+  if (config.LIGHTNING_MANAGED) {
+    if (stub) return 'stub is on; lightningd will not be spawned';
+    return 'managed Core Lightning';
+  }
+  if (config.LIGHTNING_SOCKET) return `your node at ${config.LIGHTNING_SOCKET}`;
+  return 'off';
+}
+
+function describeSetup (config, opts = {}) {
+  const {
+    bitcoinP2pPort,
+    bitcoinSetupPreview,
+    formatBitcoinArgv
+  } = require('../libs/hub-operator/hubBitcoinSetup');
+  const checkout = opts.bitcoin || {};
+  const preview = bitcoinSetupPreview(checkout, config);
+  const listen = preview.bitcoin.listen !== false;
+  const port = bitcoinP2pPort(checkout, config.BITCOIN_NETWORK);
   const lines = [
     `  Node name:   ${config.NODE_NAME}`,
     `  Bitcoin:     ${config.BITCOIN_NETWORK} (${config.BITCOIN_MANAGED ? `managed, preset ${config.BITCOIN_PRESET}` : `your bitcoind at ${config.BITCOIN_HOST}:${config.BITCOIN_RPC_PORT}`})`,
-    `  Lightning:   ${config.LIGHTNING_MANAGED ? 'managed Core Lightning' : (config.LIGHTNING_SOCKET ? `your node at ${config.LIGHTNING_SOCKET}` : 'off')}`,
+    `  Bitcoin P2P: ${listen ? `accept inbound on ${port}` : 'not listening'}`,
+    `  bitcoind:    ${formatBitcoinArgv(preview.bitcoin)}`
+  ];
+  if (preview.removed.length) {
+    lines.push(`  dropped:     ${preview.removed.join(' ')} (Core refuses -bind or -whitebind with -listen=0). Port ${port} will not accept peers.`);
+  }
+  lines.push(
+    `  Lightning:   ${describeLightning(config, opts.lightning)}`,
     `  HTTP:        ${config.HTTP_SHARED_MODE ? 'every interface (LAN)' : 'this computer only'}`,
     `  Tor:         ${config.TOR_ENABLE ? `${config.TOR_MODE === 'control' ? `your Tor at ${config.TOR_CONTROL_PORT}` : 'private Tor process'}${config.TOR_ADVERTISE ? ', address public' : ''}` : 'off'}`
-  ];
+  );
   return lines.join('\n');
+}
+
+async function ensureTorControl (body, ask) {
+  if (!body.TOR_ENABLE || body.TOR_MODE !== 'control') return;
+  const { probeTorControl } = require('../functions/hubTor');
+  for (;;) {
+    const where = body.TOR_CONTROL_PORT || '127.0.0.1:9051';
+    const probe = await probeTorControl(where);
+    if (probe.ok) return;
+    const message = `Cannot reach Tor ControlPort ${where} (${probe.code})`;
+    if (!ask.interactive) throw new CliError(message);
+    process.stderr.write(`${message}\n`);
+    if (!await ask.yes('Try a different ControlPort?', true)) throw new CliError(message);
+    body.TOR_CONTROL_PORT = await ask.text('Tor ControlPort', where);
+  }
 }
 
 async function installBinariesOffline (body) {
@@ -459,13 +584,36 @@ async function commandSetup (flags) {
 
   const ask = new Prompter(!flags.yes && process.stdin.isTTY && !flags.json);
   let answers;
+  let config;
   try {
     if (ask.interactive) process.stderr.write(`Setting up the Fabric Hub in ${ctx.dataDir}\n\n`);
-    answers = await collectSetupAnswers(flags, ask);
-    const { buildHubSetupInitialConfig } = require('../libs/hub-operator/hubBitcoinSetup');
-    const config = buildHubSetupInitialConfig(answers.body);
+    const { getManagedBinariesStatus } = require('../functions/hubManagedBinaries');
+    const {
+      collectHubSystemChecks,
+      formatSystemCheckReport,
+      setupBlockedBySystemChecks
+    } = require('../functions/hubSystemChecks');
+    const checks = await collectHubSystemChecks(getManagedBinariesStatus());
+    process.stderr.write(formatSystemCheckReport(checks) + '\n\n');
+    const blocked = setupBlockedBySystemChecks(checks, flags);
+    if (blocked) throw new CliError(blocked);
+    answers = await collectSetupAnswers(flags, ask, ctx.settings.bitcoin);
+    await ensureTorControl(answers.body, ask);
+    const {
+      assertLegalBitcoinArgv,
+      bitcoinSetupPreview,
+      buildHubSetupInitialConfig
+    } = require('../libs/hub-operator/hubBitcoinSetup');
+    config = buildHubSetupInitialConfig(answers.body, ctx.settings.bitcoin);
+    const preview = bitcoinSetupPreview(ctx.settings.bitcoin, config);
+    try {
+      assertLegalBitcoinArgv(preview.bitcoin);
+    } catch (err) {
+      if (err && err.code === 'BITCOIN_ARGV') throw new CliError(err.message);
+      throw err;
+    }
+    process.stderr.write(`\n${describeSetup(config, { bitcoin: ctx.settings.bitcoin, lightning: ctx.settings.lightning })}\n\n`);
     if (ask.interactive) {
-      process.stderr.write(`\n${describeSetup(config)}\n\n`);
       if (!await ask.yes('Apply?', true)) throw new CliError('Setup cancelled; nothing was changed.');
     }
   } finally {
@@ -496,10 +644,8 @@ async function commandSetup (flags) {
       process.stderr.write('Downloading node binaries…\n');
       await installBinariesOffline(body);
     }
-    const { buildHubSetupInitialConfig } = require('../libs/hub-operator/hubBitcoinSetup');
-    const initialConfig = buildHubSetupInitialConfig(body);
     // The admin token is signed by the identity key for the network chosen here.
-    ctx = resolveContext(flags, { setup: { ...ctx.setup, ...initialConfig } });
+    ctx = resolveContext(flags, { setup: { ...ctx.setup, ...config } });
     const identity = identityFor(ctx, ctx.settings, { create: true });
     if (!identity.key) throw new CliError(identity.error);
     const SetupService = require('../libs/hub-operator/setupService');
@@ -507,7 +653,7 @@ async function commandSetup (flags) {
     const log = console.log;
     console.log = () => {};
     try {
-      ({ token, expiresAt } = await service.createAdminToken(initialConfig));
+      ({ token, expiresAt } = await service.createAdminToken(config));
     } finally {
       console.log = log;
     }
@@ -516,7 +662,7 @@ async function commandSetup (flags) {
 
   let tokenPath = null;
   if (answers.saveToken && token) {
-    tokenPath = require('@fabric/core/functions/fabricHomeEnv').writeHubAdminToken(token);
+    tokenPath = writeHubAdminToken(token);
   }
   const onion = body.TOR_ENABLE ? onionAddressFor(ctx) : null;
 
@@ -544,9 +690,9 @@ async function commandToken (flags) {
   if (!isConfigured(ctx.setup)) warn('this Hub is not set up yet; setup can change its network, and with it the key this token is signed by.');
   const identity = identityFor(ctx, ctx.settings);
   if (!identity.key) throw new CliError(identity.error);
-  const token = require('@fabric/core/functions/fabricHomeEnv').mintHubAdminToken(identity.key);
+  const token = mintHubAdminToken(identity.key);
   if (flags.save) {
-    const tokenPath = require('@fabric/core/functions/fabricHomeEnv').writeHubAdminToken(token);
+    const tokenPath = writeHubAdminToken(token);
     print(flags, `Admin token saved to ${tokenPath}.`, { tokenPath });
     return;
   }
@@ -554,11 +700,11 @@ async function commandToken (flags) {
 }
 
 function adminTokenFor (ctx) {
-  const fromHome = require('@fabric/core/functions/fabricHomeEnv').readHubAdminToken(process.env);
+  const fromHome = readHubAdminToken(process.env);
   if (fromHome && fromHome.token) return fromHome.token;
   const identity = identityFor(ctx, ctx.settings);
   if (!identity.key) return null;
-  return require('@fabric/core/functions/fabricHomeEnv').mintHubAdminToken(identity.key);
+  return mintHubAdminToken(identity.key);
 }
 
 function torSummary (tor) {
@@ -713,4 +859,11 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main, parseCli, resolveDataDir };
+module.exports = {
+  main,
+  parseCli,
+  resolveDataDir,
+  collectSetupAnswers,
+  describeSetup,
+  loadFabricHomeEnv
+};

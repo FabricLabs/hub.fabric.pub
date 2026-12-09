@@ -124,7 +124,7 @@ function FederationCoSignerSessionPanel (props) {
 
   const insertMyWirePubkey = () => {
     setMsg(null);
-    if (!bridge || typeof bridge.getHtlcRefundPublicKeyHex !== 'function') {
+    if (!bridge || typeof bridge.getCompressedPublicKeyHex !== 'function') {
       setMsg(cs.notReady);
       return;
     }
@@ -132,7 +132,7 @@ function FederationCoSignerSessionPanel (props) {
       setMsg(fabricIdentityNeedFullKeyPlain(bridge.props && bridge.props.auth));
       return;
     }
-    const pk = bridge.getHtlcRefundPublicKeyHex();
+    const pk = bridge.getCompressedPublicKeyHex();
     if (!pk || !(PUBKEY_RE && PUBKEY_RE.test(pk))) {
       setMsg(cs.keyUnreadable);
       return;

@@ -9,17 +9,6 @@ module.exports = {
     fromPeer: (peer) => `From peer ${peer}`,
     review: 'Open to review and respond.'
   },
-  htlc: {
-    noCiphertext: 'This document has no paid content waiting to unlock yet.',
-    noWebCrypto: 'This browser cannot decrypt documents here (Web Crypto is unavailable).',
-    notPending: 'This document is not waiting for an unlock key.',
-    badPreimage: 'The unlock key must be 64 hex characters (32 bytes).',
-    wrongPreimage: 'That unlock key does not match this purchase.',
-    badCiphertext: 'The stored encrypted copy is damaged. Request the document again.',
-    decryptFailed: 'Could not decrypt the document. The key is wrong or the encrypted copy is damaged.',
-    openOnBuyingHub: 'This copy opens on the Hub that bought it. Sign in to that Hub as its operator (admin token), then open it there.',
-    unlockIdentity: 'Unlock your identity first, so the opened copy is stored encrypted.'
-  },
   wallet: {
     header: 'Wallet',
     mempoolContent: (amount, split, total) => `+${amount} incoming, not yet confirmed. ${split}. Balance about ${total}.`,
@@ -46,9 +35,9 @@ module.exports = {
     mempoolTitle: 'Invoice payment pending'
   },
   transport: {
-    hubHeader: 'Hub',
+    hubHeader: 'Fabric node',
     meshHeader: 'Mesh peer',
-    hubDisconnected: (reason, score) => `Disconnected from the Hub${reason ? ` (${reason})` : ''} after too many bad messages (score ${score}).`,
+    hubDisconnected: (reason, score) => `Disconnected from the Fabric node${reason ? ` (${reason})` : ''} after too many bad messages (score ${score}).`,
     meshDisconnected: (reason, score, misbehavior) => `Disconnected a browser peer${reason ? ` (${reason})` : ''} after too many bad messages (score ${score}, misbehavior ${misbehavior}).`
   },
   documents: {
@@ -69,8 +58,8 @@ module.exports = {
     claimNeedsTx: 'Enter the document and the payment transaction ID.'
   },
   rpc: {
-    error: 'The Hub returned an error.',
+    error: 'The Fabric node returned an error.',
     failed: 'The request failed.',
-    unexpected: 'Unexpected response from the Hub.'
+    unexpected: 'Unexpected response from the Fabric node.'
   }
 };

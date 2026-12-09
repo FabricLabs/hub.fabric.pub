@@ -15,6 +15,7 @@ const { Provider, connect } = require('react-redux');
 // Functions
 const toRelativeTime = require('../functions/toRelativeTime');
 const { logCrashReportHint } = require('../functions/fabricReportHint');
+const { warnBrowserConsole } = require('../functions/consoleDangerWarning');
 const { safeIdentityErr } = require('../functions/fabricSafeLog');
 const { hydrateDesktopSecureStorage } = require('../functions/fabricBrowserState');
 
@@ -30,6 +31,8 @@ const settings = {
 // Redux
 const store = require('../stores/redux');
 const actions = require('../actions');
+
+warnBrowserConsole();
 
 // ## Main Process
 async function main (input = {}) {

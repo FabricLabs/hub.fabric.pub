@@ -22,21 +22,26 @@ describe('Priced document sales on mainnet', function () {
     }
   });
 
-  it('refuses to pay an inventory HTLC or build an offer escrow on mainnet', async function () {
-    const hub = bareHub('mainnet');
-    const paid = await hub._payInventoryHtlc({ adminToken: 'admin', settlementId: 's1' });
-    assert.strictEqual(paid.status, 'error');
-    assert.match(paid.message, /not available on mainnet/);
-
+  it('refuses to build an offer escrow on mainnet', function () {
     const escrow = bareHub('regtest')._buildDocumentOfferEscrow({ networkName: 'mainnet' });
     assert.strictEqual(escrow.status, 'error');
     assert.match(escrow.message, /not available on mainnet/);
   });
 
-  it('attaches no HTLC to inventory items on mainnet', async function () {
-    const items = [{ id: 'doc1' }];
-    const out = await bareHub('mainnet')._attachHtlcToInventoryItems(items, { object: { buyerRefundPublicKey: '02'.padEnd(66, '1') } });
-    assert.strictEqual(out, items);
-    assert.strictEqual(out[0].htlc, undefined);
+  it('lists no document exchange on mainnet and withdraws any listing', function () {
+    const hub = bareHub('mainnet');
+    const withdrawn = [];
+    const published = [];
+    hub._state = { content: { collections: { documents: { doc1: { published: true, purchasePriceSats: 5000 } } } } };
+    hub._readDocumentFile = () => { throw new Error('a mainnet Hub must not read documents to list them'); };
+    hub.agent = {
+      _state: { content: { documentSealedBlobs: { doc1: { record: { blobTotal: 1 } } }, documentRates: { doc1: 5000 } } },
+      publishSealedDocument: (doc, opts) => { published.push(opts.documentId); return { ok: true }; },
+      withdrawSealedDocument: (id) => { withdrawn.push(id); return true; }
+    };
+    const out = hub._syncDocumentExchangeListings();
+    assert.deepStrictEqual(published, []);
+    assert.deepStrictEqual(withdrawn, ['doc1']);
+    assert.deepStrictEqual(out, { listed: [], withdrawn: ['doc1'] });
   });
 });

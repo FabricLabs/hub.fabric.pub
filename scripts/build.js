@@ -5,7 +5,7 @@ const path = require('path');
 
 require('../functions/patchLinkedFabricNodePath');
 
-require('@babel/register')({
+require('../functions/babelRegister')({
   // Default extensions include .cjs. Compiling bip174/bitcoinjs-lib .cjs under
   // NODE_ENV=production rewrites `require('./global/globalXpub.cjs')` and the
   // relative file no longer resolves. SSR only needs JSX in this tree.

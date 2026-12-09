@@ -2,6 +2,7 @@
 
 const assert = require('assert');
 const fs = require('fs');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -9,7 +10,7 @@ const { spawnSync } = require('child_process');
 const Key = require('@fabric/core/types/key');
 const SetupService = require('../libs/hub-operator/setupService');
 const { resolveHubRuntimeSettings } = require('../functions/hubRuntimeSettings');
-const { parseCli, resolveDataDir } = require('../scripts/cli');
+const { collectSetupAnswers, describeSetup, loadFabricHomeEnv, parseCli, resolveDataDir } = require('../scripts/cli');
 
 const CLI = path.join(__dirname, '..', 'scripts', 'cli.js');
 const OPERATOR_ENV = ['FABRIC_XPRV', 'FABRIC_SEED', 'FABRIC_MNEMONIC', 'FABRIC_PASSWORD', 'FABRIC_HUB_USER_DATA', 'FABRIC_HUB_HOME', 'FABRIC_HUB_ADMIN_TOKEN', 'FABRIC_HUB_ADMIN_TOKEN_FILE'];
@@ -55,10 +56,26 @@ describe('hub CLI', function () {
     assert.strictEqual(resolveDataDir({}, { HOME: '/home/a' }, tmp), tmp);
   });
 
-  it('sets up a Hub offline the way onboarding does', function () {
+  it('loads ~/.fabric/env only when the installed core exports the helper', function () {
+    let calls = 0;
+    loadFabricHomeEnv({ loadFabricHomeEnv () { calls += 1; } });
+    assert.strictEqual(calls, 1);
+    assert.doesNotThrow(() => loadFabricHomeEnv({}));
+    assert.doesNotThrow(() => loadFabricHomeEnv(null));
+  });
+
+  it('sets up a Hub offline the way onboarding does', async function () {
     const data = path.join(tmp, 'data');
-    const setup = hubJson('setup', '--data', data, '--yes', '--name', 'CLI Hub', '--network', 'signet',
-      '--bitcoin-rpc', 'http://user:pass@127.0.0.1:38332', '--tor', '--tor-control', '127.0.0.1:9151', '--no-save-token');
+    const control = net.createServer();
+    await new Promise((resolve) => control.listen(0, '127.0.0.1', resolve));
+    const controlPort = control.address().port;
+    let setup;
+    try {
+      setup = hubJson('setup', '--data', data, '--yes', '--name', 'CLI Hub', '--network', 'signet',
+        '--bitcoin-rpc', 'http://user:pass@127.0.0.1:38332', '--tor', '--tor-control', `127.0.0.1:${controlPort}`, '--no-save-token');
+    } finally {
+      await new Promise((resolve) => control.close(resolve));
+    }
     assert.strictEqual(setup.configured, true);
     assert.strictEqual(setup.running, false);
     assert.match(setup.onion, /^http:\/\/[a-z2-7]{56}\.onion$/);
@@ -70,6 +87,7 @@ describe('hub CLI', function () {
     assert.strictEqual(String(state.settings.BITCOIN_MANAGED), 'false');
     assert.strictEqual(String(state.settings.TOR_ENABLE), 'true');
     assert.strictEqual(state.settings.TOR_MODE, 'control');
+    assert.strictEqual(state.settings.TOR_CONTROL_PORT, `127.0.0.1:${controlPort}`);
     assert.ok(state.collections && state.collections.messages, 'STATE carries the seeded collections');
     if (process.platform !== 'win32') {
       assert.strictEqual(fs.statSync(path.join(data, 'stores', 'hub', 'STATE')).mode & 0o777, 0o600);
@@ -92,6 +110,84 @@ describe('hub CLI', function () {
     const again = hub('setup', '--data', data, '--yes', '--network', 'signet', '--bitcoin-rpc', 'http://127.0.0.1:38332');
     assert.notStrictEqual(again.status, 0);
     assert.match(again.stderr, /already set up/);
+  });
+
+  it('keeps a seed checkout listening unless --no-listen', function () {
+    const onDir = path.join(tmp, 'seed-on');
+    hubJson('setup', '--data', onDir, '--yes', '--name', 'Seed', '--preset', 'local-dev', '--network', 'regtest',
+      '--bitcoin-rpc', 'http://127.0.0.1:18443', '--no-tor', '--no-save-token');
+    const on = JSON.parse(fs.readFileSync(path.join(onDir, 'stores', 'hub', 'STATE'), 'utf8'));
+    assert.strictEqual(String(on.settings.BITCOIN_LISTEN), 'true');
+
+    const offDir = path.join(tmp, 'seed-off');
+    const offRun = hub('setup', '--data', offDir, '--yes', '--no-listen', '--name', 'Seed', '--preset', 'local-dev',
+      '--network', 'regtest', '--bitcoin-rpc', 'http://127.0.0.1:18443', '--no-tor', '--no-save-token');
+    assert.strictEqual(offRun.status, 0, offRun.stderr);
+    const off = JSON.parse(fs.readFileSync(path.join(offDir, 'stores', 'hub', 'STATE'), 'utf8'));
+    assert.strictEqual(String(off.settings.BITCOIN_LISTEN), 'false');
+    assert.match(offRun.stderr, /-listen=0/);
+  });
+
+  it('a -bind checkout does not persist BITCOIN_LISTEN=false unless --no-listen', async function () {
+    const checkout = {
+      listen: false,
+      network: 'regtest',
+      bitcoinExtraParams: ['-bind=0.0.0.0:18444', '-whitebind=127.0.0.1:18444', '-listenonion=0']
+    };
+    const ask = {
+      interactive: false,
+      text: async (_q, fallback) => fallback,
+      yes: async (_q, fallback) => fallback,
+      choose: async (_q, _choices, fallback) => fallback
+    };
+    const flags = {
+      name: 'Seed',
+      preset: 'local-dev',
+      network: 'regtest',
+      'bitcoin-rpc': 'http://127.0.0.1:18443',
+      lightning: false,
+      shared: false,
+      tor: false,
+      'save-token': false,
+      binaries: false
+    };
+    const kept = await collectSetupAnswers(flags, ask, checkout);
+    assert.strictEqual(kept.body.BITCOIN_LISTEN, true);
+    const opted = await collectSetupAnswers(Object.assign({}, flags, { listen: false }), ask, checkout);
+    assert.strictEqual(opted.body.BITCOIN_LISTEN, false);
+
+    const summary = describeSetup(Object.assign({}, opted.body, {
+      LIGHTNING_MANAGED: true,
+      BITCOIN_DBCACHE: 450,
+      BITCOIN_TXRELAY: false,
+      BITCOIN_TXINDEX: true,
+      BITCOIN_PRUNE: 0,
+      BITCOIN_MAXCONNECTIONS: 16,
+      BITCOIN_MAXUPLOADTARGET: 0
+    }), {
+      bitcoin: checkout,
+      lightning: { stub: true }
+    });
+    assert.match(summary, /not listening/);
+    assert.match(summary, /-listen=0/);
+    assert.match(summary, /dropped:.*-bind=0\.0\.0\.0:18444/);
+    assert.match(summary, /-whitebind=127\.0\.0\.1:18444/);
+    assert.match(summary, /stub is on; lightningd will not be spawned/);
+    assert.ok(!/bitcoind:.*-bind=/.test(summary));
+    assert.ok(!/bitcoind:.*-whitebind=/.test(summary));
+  });
+
+  it('refuses control-mode Tor when nothing is listening and writes no setup', async function () {
+    const data = path.join(tmp, 'tor-down');
+    const control = net.createServer();
+    await new Promise((resolve) => control.listen(0, '127.0.0.1', resolve));
+    const port = control.address().port;
+    await new Promise((resolve) => control.close(resolve));
+    const result = hub('setup', '--data', data, '--yes', '--network', 'signet',
+      '--bitcoin-rpc', 'http://127.0.0.1:38332', '--tor', '--tor-control', `127.0.0.1:${port}`, '--no-save-token');
+    assert.notStrictEqual(result.status, 0);
+    assert.match(result.stderr, new RegExp(`Cannot reach Tor ControlPort 127\\.0\\.0\\.1:${port} \\(ECONNREFUSED\\)`));
+    assert.strictEqual(fs.existsSync(path.join(data, 'stores', 'hub', 'STATE')), false);
   });
 
   it('turns Tor on and off for a stopped Hub', function () {

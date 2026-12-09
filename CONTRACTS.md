@@ -58,9 +58,9 @@ The following are the **main value-bearing or commitment-bearing** flows in this
 - **Bitcoin:** **Standard L1 payment** to hub-generated addresses; binding is **cryptographic** (hash of Fabric message bytes), not necessarily a visible **P2SH** on the buyer’s side.
 - **RPC / UI:** `CreatePurchaseInvoice`, `ClaimPurchase`, **Documents** purchase UX.
 
-### 3.4 Inventory HTLC (P2TR script paths)
+### 3.4 Document exchange HTLC (P2TR script paths)
 
-- **Purpose:** **Peer inventory** with an on-chain **hashlock + timelock** path for claim/refund, plus **off-chain** encrypted delivery after `ConfirmInventoryHtlcPayment`.
+- **Purpose:** **Priced peer inventory** sold through a **document exchange** (`@fabric/core` `types/documentExchange`): the buyer funds an on-chain **hashlock + timelock** HTLC, the seller Hub checks it, reveals the exchange secret that opens the buyer's re-keyed blobs, and claims the coin.
 - **Bitcoin:** **Taproot** output with **NUMS** internal key and **tapleaves** (seller claim with preimage + signature; buyer refund with **CLTV**). This is the primary place the Hub **documents explicit Taproot script contracts** for user-facing sales.
 - **Reference:** **[INVENTORY_HTLC_ONCHAIN.md](INVENTORY_HTLC_ONCHAIN.md)**.
 

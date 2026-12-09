@@ -21,6 +21,9 @@ Off by default. See <code>functions/documentInventoryMarket.js</code>.</p>
 <dt><a href="#fabricPeerId">fabricPeerId</a></dt>
 <dd><p>Stable Fabric P2P identity (secp256k1 pubkey hex) for sharing — does not change with contract state.</p>
 </dd>
+<dt><a href="#fabricIdentityId">fabricIdentityId</a></dt>
+<dd><p>Bech32 <code>id1…</code> that peers put in <code>target</code> (e.g. <code>RequestPeerInventory</code> <code>inventoryTarget</code>).</p>
+</dd>
 <dt><a href="#bitcoin">bitcoin</a></dt>
 <dd><p>Wallet-safe Bitcoin head (height, tip hash, network, mempool counts) for operator UIs (e.g. Peers).</p>
 </dd>
@@ -47,12 +50,36 @@ Off by default. See <code>functions/documentInventoryMarket.js</code>.</p>
 <dt><a href="#HUB_PARENT_CHAIN_SKIP">HUB_PARENT_CHAIN_SKIP</a></dt>
 <dd><p>Ping/pong keep genesis parent. Durable Hub log frames (including GENESIS_MESSAGE) chain AMP <code>parent</code>.</p>
 </dd>
+<dt><a href="#FABRIC_BITCOIN_RAW_BLOCK_DOC_MIME">FABRIC_BITCOIN_RAW_BLOCK_DOC_MIME</a></dt>
+<dd><p>Full raw Bitcoin block, consensus serialization (opt-in <code>documentRawBlocks</code>).</p>
+</dd>
 <dt><a href="#BITCOIN_TX_DOC_INDEX_MAX_TXS">BITCOIN_TX_DOC_INDEX_MAX_TXS</a></dt>
 <dd><p>Skip per-tx Fabric documents when a block has more than this many txs (mainnet safety).</p>
 </dd>
 <dt><a href="#HUB_SELF_DESTRUCT_CONFIRM_PHRASE">HUB_SELF_DESTRUCT_CONFIRM_PHRASE</a></dt>
 <dd><p>Body field <code>confirmPhrase</code> for <a href="Hub#_handleSettingsSelfDestructRequest">Hub#_handleSettingsSelfDestructRequest</a> must match exactly (admin-only).
 Wipes writable <code>stores/</code> and <code>logs/</code> under <a href="#hubStoreRoot">hubStoreRoot</a> after <a href="#Hub+stop">stop</a>.</p>
+</dd>
+<dt><a href="#SAFE_DOCUMENT_ID">SAFE_DOCUMENT_ID</a></dt>
+<dd><p>Document ids are content hashes or actor ids: no dots or separators.</p>
+</dd>
+<dt><a href="#DOCUMENT_LISTING_REASONS">DOCUMENT_LISTING_REASONS</a></dt>
+<dd><p>Chain-state refreshes after which the exchange listings are brought in step with the catalog.</p>
+</dd>
+<dt><a href="#DOCUMENT_EXCHANGE_CLAIMS_PATH">DOCUMENT_EXCHANGE_CLAIMS_PATH</a></dt>
+<dd><p>Seller claims of document-exchange HTLCs, by exchange id (keeps each claim&#39;s secret).</p>
+</dd>
+<dt><a href="#DOCUMENT_EXCHANGES_PATH">DOCUMENT_EXCHANGES_PATH</a></dt>
+<dd><p>Unfinished document exchanges (<code>Peer#exportDocumentExchanges</code>; sensitive).</p>
+</dd>
+<dt><a href="#DOCUMENT_EXCHANGE_REFUND_BLOCKS">DOCUMENT_EXCHANGE_REFUND_BLOCKS</a></dt>
+<dd><p>Blocks past the tip this Hub quotes as an exchange HTLC&#39;s refund height.</p>
+</dd>
+<dt><a href="#DOCUMENT_EXCHANGE_CLAIM_KEEP_MS">DOCUMENT_EXCHANGE_CLAIM_KEEP_MS</a></dt>
+<dd><p>Settled or abandoned claims are kept this long for the ledger, then dropped.</p>
+</dd>
+<dt><a href="#L1_TX_BLOCK_SEARCH_MAX">L1_TX_BLOCK_SEARCH_MAX</a></dt>
+<dd><p>Most blocks walked back to find a mined payment on a node without txindex (the longest HTLC lock).</p>
 </dd>
 <dt><a href="#INVENTORY_FILE_RELAY_TTL">INVENTORY_FILE_RELAY_TTL</a></dt>
 <dd><p>Max Fabric hops for relayed P2P_FILE_SEND chunks (per chunk, decremented each forward).</p>
@@ -105,11 +132,7 @@ or additional auth layer in front of it.
     * [._pendingMainchainBlockSyncRequests](#Hub+_pendingMainchainBlockSyncRequests)
     * [._heapTelemetryTimer](#Hub+_heapTelemetryTimer) : <code>NodeJS.Timeout</code>
     * [._lastStateWriteBytes](#Hub+_lastStateWriteBytes)
-    * [._inventoryHtlcById](#Hub+_inventoryHtlcById) : <code>Map.&lt;string, Object&gt;</code>
     * [._crowdfundingCampaigns](#Hub+_crowdfundingCampaigns) : <code>Map.&lt;string, Object&gt;</code>
-    * [._desktopAuthSessions](#Hub+_desktopAuthSessions) : <code>Map.&lt;string, Object&gt;</code>
-    * [._delegationRegistry](#Hub+_delegationRegistry) : <code>Map.&lt;string, Object&gt;</code>
-    * [._delegationSignatureMessages](#Hub+_delegationSignatureMessages) : <code>Map.&lt;string, Object&gt;</code>
     * [._outboundMessageTip](#Hub+_outboundMessageTip)
     * [._sidechainState](#Hub+_sidechainState)
     * [._sidechainSerialize](#Hub+_sidechainSerialize)
@@ -117,12 +140,17 @@ or additional auth layer in front of it.
     * [._loopbackAllowedHosts](#Hub+_loopbackAllowedHosts)
     * [._applyTestLoopbackBinds()](#Hub+_applyTestLoopbackBinds) ⇒ <code>void</code>
     * [._validateDocumentSize(buf)](#Hub+_validateDocumentSize) ⇒ <code>Object</code> \| <code>null</code>
+    * [._documentStoreHasRoom(bytes)](#Hub+_documentStoreHasRoom) ⇒ <code>boolean</code>
     * [._normalizePeerInput()](#Hub+_normalizePeerInput)
     * [._resolvePeerAddress()](#Hub+_resolvePeerAddress)
     * [._originConnectionIsFabricPeer()](#Hub+_originConnectionIsFabricPeer)
     * [._connectPeer()](#Hub+_connectPeer)
+    * [._configuredRedialAddresses()](#Hub+_configuredRedialAddresses) ⇒ <code>Array.&lt;string&gt;</code>
+    * [._refreshPeerHostAddresses()](#Hub+_refreshPeerHostAddresses) ⇒ <code>Promise.&lt;void&gt;</code>
+    * [._redialConfiguredPeers()](#Hub+_redialConfiguredPeers) ⇒ <code>Array.&lt;string&gt;</code>
     * [._disconnectPeer()](#Hub+_disconnectPeer)
     * [._sendVectorToPeer()](#Hub+_sendVectorToPeer)
+    * [._sendMessageToPeer(addressInput, msg)](#Hub+_sendMessageToPeer)
     * [._sendGenericFabricEnvelopeToPeer(addressInput, envelope)](#Hub+_sendGenericFabricEnvelopeToPeer)
     * [._maybeRequestFabricSeedResync()](#Hub+_maybeRequestFabricSeedResync)
     * [._installFabricChainSyncRequestBridge()](#Hub+_installFabricChainSyncRequestBridge)
@@ -133,14 +161,21 @@ or additional auth layer in front of it.
     * [._collectLocalDocumentInventoryItems()](#Hub+_collectLocalDocumentInventoryItems) ⇒ <code>Array.&lt;object&gt;</code>
     * [._mergeFabricResyncInventoryItems(items)](#Hub+_mergeFabricResyncInventoryItems)
     * [._documentMarketPolicy()](#Hub+_documentMarketPolicy) ⇒ <code>Object</code>
+    * [._documentMinPaymentConfirmations()](#Hub+_documentMinPaymentConfirmations) ⇒ <code>number</code>
+    * [._purchaseClaimPending(paid)](#Hub+_purchaseClaimPending) ⇒ <code>Object</code> \| <code>null</code>
+    * [._inventoryResponsePayloads(kind, items, [targetId], [originName])](#Hub+_inventoryResponsePayloads) ⇒ <code>Array.&lt;object&gt;</code>
     * [._accumulatePeerDocumentInventory(message, [origin])](#Hub+_accumulatePeerDocumentInventory) ⇒ <code>Array.&lt;object&gt;</code>
     * [._maybeRepublishHeldDocumentsFromMarket([documentIds])](#Hub+_maybeRepublishHeldDocumentsFromMarket) ⇒ <code>Promise.&lt;Array.&lt;object&gt;&gt;</code>
+    * [._seedableDocument(id)](#Hub+_seedableDocument) ⇒ <code>boolean</code>
+    * [._documentSalesRefusal()](#Hub+_documentSalesRefusal) ⇒ <code>string</code> \| <code>null</code>
+    * [._seededDocumentMeta(id)](#Hub+_seededDocumentMeta) ⇒ <code>Object</code>
     * [._publishHeldDocumentAtPrice(documentId, purchasePriceSats, [extra])](#Hub+_publishHeldDocumentAtPrice) ⇒ <code>Promise.&lt;Object&gt;</code>
     * [._requestDocumentInventoryFromPeer(addressInput, [reason])](#Hub+_requestDocumentInventoryFromPeer) ⇒ <code>boolean</code>
     * [._getDocumentPayload(idRef)](#Hub+_getDocumentPayload) ⇒ <code>Promise.&lt;object&gt;</code>
     * [._fabricPeerResyncRespondToRequest(originConn, [object])](#Hub+_fabricPeerResyncRespondToRequest)
     * [.commit()](#Hub+commit)
     * [._reportHeapTelemetry()](#Hub+_reportHeapTelemetry) ⇒ <code>object</code> \| <code>null</code>
+    * [._writeHeapSnapshot(reason)](#Hub+_writeHeapSnapshot) ⇒ <code>string</code> \| <code>null</code>
     * [._startHeapTelemetry()](#Hub+_startHeapTelemetry) ⇒ <code>void</code>
     * [._stopHeapTelemetry()](#Hub+_stopHeapTelemetry) ⇒ <code>void</code>
     * [.recordActivity(activity)](#Hub+recordActivity) ⇒ <code>Object</code> \| <code>null</code>
@@ -148,9 +183,18 @@ or additional auth layer in front of it.
     * [._unpublishDocument(documentId)](#Hub+_unpublishDocument) ⇒ <code>Object</code>
     * [.recordTombstone(options)](#Hub+recordTombstone) ⇒ <code>Promise.&lt;{status: string, messageId: (string\|null\|undefined), documentId: (string\|null\|undefined), message: (string\|undefined)}&gt;</code>
     * [._bitcoinP2pAddNodesList()](#Hub+_bitcoinP2pAddNodesList) ⇒ <code>Array.&lt;string&gt;</code>
+    * [._networkJoinSettings()](#Hub+_networkJoinSettings) ⇒ <code>Object</code>
+    * [._applyNetworkJoinLive([join])](#Hub+_applyNetworkJoinLive) ⇒ <code>Promise.&lt;{addnodes: Array.&lt;Object&gt;, peers: Array.&lt;Object&gt;}&gt;</code>
+    * [._rpcImportNetworkProfile(body)](#Hub+_rpcImportNetworkProfile) ⇒ <code>Promise.&lt;Object&gt;</code>
+    * [._hubWalletOwnsAddress(address)](#Hub+_hubWalletOwnsAddress) ⇒ <code>Promise.&lt;boolean&gt;</code>
+    * [._hubWalletRpc(method, [params])](#Hub+_hubWalletRpc) ⇒ <code>Promise.&lt;\*&gt;</code>
+    * [._payjoinHook(opId)](#Hub+_payjoinHook) ⇒ <code>Object</code>
+    * [._paymentDestination(body)](#Hub+_paymentDestination) ⇒ <code>Object</code>
+    * [._maybePayjoinSend(body, amountSats)](#Hub+_maybePayjoinSend) ⇒ <code>Promise.&lt;(Object\|null)&gt;</code>
     * [._wireHttpOptionsContract()](#Hub+_wireHttpOptionsContract)
     * [._buildOptionsFaucetService()](#Hub+_buildOptionsFaucetService) ⇒ <code>object</code> \| <code>null</code>
     * [._distributedFederationPersisted()](#Hub+_distributedFederationPersisted) ⇒ <code>Object</code> \| <code>undefined</code>
+    * [._getDistributedFederationPolicyForImport()](#Hub+_getDistributedFederationPolicyForImport) ⇒ <code>Object</code> \| <code>null</code>
     * [._federationRegistryScanEnabled()](#Hub+_federationRegistryScanEnabled)
     * [._hydrateDistributedFederationFromFsSnapshot()](#Hub+_hydrateDistributedFederationFromFsSnapshot)
     * [._bootstrapFederationFilesystem()](#Hub+_bootstrapFederationFilesystem)
@@ -167,12 +211,19 @@ or additional auth layer in front of it.
     * [._recordTrackedContractPublish(ev)](#Hub+_recordTrackedContractPublish)
     * [._ensureContractMessageQueueStore()](#Hub+_ensureContractMessageQueueStore) ⇒ <code>Object</code> \| <code>null</code>
     * [._enqueueOpaqueContractMessage(ev)](#Hub+_enqueueOpaqueContractMessage) ⇒ <code>object</code> \| <code>null</code>
-    * [._drainContractMessageQueueToPeer(addressInput, [opts])](#Hub+_drainContractMessageQueueToPeer) ⇒ <code>Object</code>
+    * [._fabricIdForConnection(address)](#Hub+_fabricIdForConnection) ⇒ <code>string</code> \| <code>null</code>
+    * [._connectionsForFabricId(fabricId)](#Hub+_connectionsForFabricId) ⇒ <code>Array.&lt;string&gt;</code>
+    * [._drainMailboxForConnection(address)](#Hub+_drainMailboxForConnection) ⇒ <code>object</code> \| <code>null</code>
+    * [._watchConnectionIdentity(address)](#Hub+_watchConnectionIdentity)
+    * [._bindContractMailboxEvents()](#Hub+_bindContractMailboxEvents)
+    * [._drainContractMessageQueueToPeer(input, [opts])](#Hub+_drainContractMessageQueueToPeer) ⇒ <code>Object</code>
     * [._reEnrichAcceptedTrackedContracts()](#Hub+_reEnrichAcceptedTrackedContracts) ⇒ <code>Promise.&lt;({changed: number, contractIds: Array.&lt;string&gt;}\|null)&gt;</code>
     * [._ensureBeaconNativeContract()](#Hub+_ensureBeaconNativeContract) ⇒ <code>Promise.&lt;(object\|null)&gt;</code>
     * [._verifyOperatorAdminToken(token)](#Hub+_verifyOperatorAdminToken) ⇒ <code>boolean</code>
+    * [._rpcCallerIsOperator(params)](#Hub+_rpcCallerIsOperator) ⇒ <code>boolean</code>
     * [._syncTrackedContractDigestsFromSidechainUnlocked()](#Hub+_syncTrackedContractDigestsFromSidechainUnlocked)
     * [._getContractSidechainStateJson(params)](#Hub+_getContractSidechainStateJson)
+    * [._applicationContractJson(contractId)](#Hub+_applicationContractJson) ⇒ <code>Object</code> \| <code>null</code>
     * [._submitContractSidechainStatePatch()](#Hub+_submitContractSidechainStatePatch)
     * [._submitSidechainStatePatch(params)](#Hub+_submitSidechainStatePatch) ⇒ <code>Promise.&lt;object&gt;</code>
     * [._applySidechainPatchesTrusted(patches)](#Hub+_applySidechainPatchesTrusted) ⇒ <code>Promise.&lt;object&gt;</code>
@@ -187,34 +238,38 @@ or additional auth layer in front of it.
     * [._buildFederationVaultSummary()](#Hub+_buildFederationVaultSummary) ⇒ <code>object</code>
     * [._voutPayeeAddresses(bitcoin, txid, address, amountSats)](#Hub+_voutPayeeAddresses) ⇒ <code>Promise.&lt;boolean&gt;</code>
     * [._loadL1TxForVerification(bitcoin, txid)](#Hub+_loadL1TxForVerification) ⇒ <code>Promise.&lt;(Object\|null)&gt;</code>
+    * [._findL1TxInRecentBlocks()](#Hub+_findL1TxInRecentBlocks)
     * [._l1PaymentVerificationDetail()](#Hub+_l1PaymentVerificationDetail) ⇒ <code>Object</code>
     * [._l1TxChainStatusBatch()](#Hub+_l1TxChainStatusBatch) ⇒ <code>Object.&lt;string, {confirmations: (number\|null), inMempool: boolean}&gt;</code>
     * [._mergePersistedTxLabel(txid, type, [meta])](#Hub+_mergePersistedTxLabel)
     * [._collectFabricTxLabelMap()](#Hub+_collectFabricTxLabelMap) ⇒ <code>Object.&lt;string, {types: Array.&lt;string&gt;, meta: object}&gt;</code>
     * [._applyPayjoinDepositAddressLabels(transactions)](#Hub+_applyPayjoinDepositAddressLabels) ⇒ <code>Array.&lt;object&gt;</code>
-    * [._sealDocumentForPricedPublish(documentId, parsed)](#Hub+_sealDocumentForPricedPublish) ⇒ <code>Promise.&lt;{parsed: object, key: Buffer}&gt;</code>
-    * [._sendHtlcKeyRevealToPeer(address, payload, [relayMeta])](#Hub+_sendHtlcKeyRevealToPeer)
-    * [._getInventoryHtlcSellerReveal(body)](#Hub+_getInventoryHtlcSellerReveal)
-    * [._claimInventoryHtlcOnChain()](#Hub+_claimInventoryHtlcOnChain)
+    * [._sealDocumentForPricedPublish(documentId, parsed)](#Hub+_sealDocumentForPricedPublish) ⇒ <code>Promise.&lt;{parsed: object, doc: Object}&gt;</code>
+    * [._sendDocumentToPeerAddress(address, docOrId, [fileRelayMeta])](#Hub+_sendDocumentToPeerAddress) ⇒ <code>Promise.&lt;{status: string, document: (Object\|undefined), message: (string\|undefined)}&gt;</code>
     * [._rpcBroadcastSignedTransaction()](#Hub+_rpcBroadcastSignedTransaction)
-    * [._handleHttpJsonRpcRequest()](#Hub+_handleHttpJsonRpcRequest)
-    * [._normBitcoinChainHeight()](#Hub+_normBitcoinChainHeight)
-    * [._redactBitcoinStatusForNonAdmin(full)](#Hub+_redactBitcoinStatusForNonAdmin) ⇒ <code>object</code>
+    * [._isLocalRpcRequest(req)](#Hub+_isLocalRpcRequest) ⇒ <code>boolean</code>
     * [._resolveBitcoinDocumentInventoryPriceSats(kind)](#Hub+_resolveBitcoinDocumentInventoryPriceSats) ⇒ <code>number</code> \| <code>undefined</code>
     * [._dropLocalPublishedBitcoinIndexBelowPruneHeight()](#Hub+_dropLocalPublishedBitcoinIndexBelowPruneHeight)
     * [._broadcastBitcoinStatusToClients()](#Hub+_broadcastBitcoinStatusToClients)
-    * [._broadcastBitcoinBlockToFabricPeers(payload)](#Hub+_broadcastBitcoinBlockToFabricPeers)
+    * [._getBlockRelay()](#Hub+_getBlockRelay) ⇒ <code>BlockRelay</code>
     * [._ingestP2pBitcoinBlockForFabricLog(payload, [originName])](#Hub+_ingestP2pBitcoinBlockForFabricLog)
     * [._ensureBitcoinBlockPublishedDocument(block, networkName)](#Hub+_ensureBitcoinBlockPublishedDocument)
+    * [._ensureBitcoinRawBlockDocument(payload)](#Hub+_ensureBitcoinRawBlockDocument) ⇒ <code>Promise.&lt;boolean&gt;</code>
     * [._ensureBitcoinTransactionPublishedDocuments(block, networkName)](#Hub+_ensureBitcoinTransactionPublishedDocuments)
     * [._maybeScanSidechainBlock()](#Hub+_maybeScanSidechainBlock)
     * [._maybePublishFabricHallmark(tipBlockHash, height)](#Hub+_maybePublishFabricHallmark)
     * [._publishFabricHallmarkRpc(req)](#Hub+_publishFabricHallmarkRpc) ⇒ <code>Promise.&lt;object&gt;</code>
-    * [._handleBitcoinTransactionUpdate()](#Hub+_handleBitcoinTransactionUpdate)
+    * [._handleBitcoinTransactionUpdate()](#Hub+_handleBitcoinTransactionUpdate) ⇒ <code>Promise.&lt;void&gt;</code> \| <code>undefined</code>
     * [._collectSelfDestructRemovalTargets()](#Hub+_collectSelfDestructRemovalTargets) ⇒ <code>Array.&lt;string&gt;</code>
     * [._scheduleHubSelfDestructWipe(res)](#Hub+_scheduleHubSelfDestructWipe)
     * [._applyFirstTimeSetupStores(initialConfig)](#Hub+_applyFirstTimeSetupStores) ⇒ <code>Object</code>
+    * [._federationPrivateDeliveryAllowed()](#Hub+_federationPrivateDeliveryAllowed) ⇒ <code>boolean</code>
+    * [._firstRunSetupRequestError(req)](#Hub+_firstRunSetupRequestError) ⇒ <code>string</code> \| <code>null</code>
+    * [.collectSystemChecks()](#Hub+collectSystemChecks) ⇒ <code>Promise.&lt;Array.&lt;object&gt;&gt;</code>
     * [._startManagedChainsAfterSetup([initialConfig])](#Hub+_startManagedChainsAfterSetup) ⇒ <code>Promise.&lt;void&gt;</code>
+    * [.torOrigin()](#Hub+torOrigin) ⇒ <code>string</code> \| <code>null</code>
+    * [._restartTor()](#Hub+_restartTor)
+    * [._handleTorServiceRequest()](#Hub+_handleTorServiceRequest)
     * [._rebindHttpForSharedModeIfChanged()](#Hub+_rebindHttpForSharedModeIfChanged)
     * [._summarizeBitcoinBlockByHash(bitcoin, hash)](#Hub+_summarizeBitcoinBlockByHash) ⇒ <code>Promise.&lt;(object\|null)&gt;</code>
     * [._listBitcoinBlockSummaries(bitcoin, range)](#Hub+_listBitcoinBlockSummaries) ⇒ <code>Promise.&lt;Array.&lt;object&gt;&gt;</code>
@@ -222,6 +277,10 @@ or additional auth layer in front of it.
     * [._handleBitcoinCrowdfundingPayoutSignArbiterRequest()](#Hub+_handleBitcoinCrowdfundingPayoutSignArbiterRequest)
     * [._handleBitcoinCrowdfundingPayoutBroadcastRequest()](#Hub+_handleBitcoinCrowdfundingPayoutBroadcastRequest)
     * [._normalizeXpubForNetwork()](#Hub+_normalizeXpubForNetwork)
+    * [._scanWalletDescriptors(bitcoin, xpub, [network], [standardXpub])](#Hub+_scanWalletDescriptors)
+    * [._xpubFingerprintHex(xpub)](#Hub+_xpubFingerprintHex) ⇒ <code>string</code>
+    * [._walletUnspentTags(unspent, fingerprints)](#Hub+_walletUnspentTags) ⇒ <code>Object</code>
+    * [._bitcoinStandardXpubFromRequest(req)](#Hub+_bitcoinStandardXpubFromRequest) ⇒ <code>string</code>
     * [._extractOptionalAdminTokenFromRequest(req)](#Hub+_extractOptionalAdminTokenFromRequest) ⇒ <code>string</code> \| <code>null</code>
     * [._isSetupAdminRequest(req)](#Hub+_isSetupAdminRequest) ⇒ <code>boolean</code>
     * [._requireAdminTokenForHubWalletHttp(req, res, [message])](#Hub+_requireAdminTokenForHubWalletHttp) ⇒ <code>boolean</code>
@@ -229,18 +288,30 @@ or additional auth layer in front of it.
     * [._bitcoinXpubWatchSummaryPayload(bitcoin, xpub, addressesParam)](#Hub+_bitcoinXpubWatchSummaryPayload) ⇒ <code>Promise.&lt;object&gt;</code>
     * [._bitcoinXpubWatchUtxosPayload(bitcoin, xpub)](#Hub+_bitcoinXpubWatchUtxosPayload) ⇒ <code>Promise.&lt;object&gt;</code>
     * [._bitcoinXpubWatchTransactionsPayload(bitcoin, xpub, addressesParam, limit)](#Hub+_bitcoinXpubWatchTransactionsPayload) ⇒ <code>Promise.&lt;object&gt;</code>
-    * [._bitcoinXpubFromRequest(req)](#Hub+_bitcoinXpubFromRequest) ⇒ <code>string</code>
+    * [._bitcoinXpubBodyOrQuery()](#Hub+_bitcoinXpubBodyOrQuery)
+    * [._bitcoinXpubAddressesFromRequest()](#Hub+_bitcoinXpubAddressesFromRequest)
     * [._filterMempoolPaymentSummariesForAddresses(bitcoin, watchAddrs, limit)](#Hub+_filterMempoolPaymentSummariesForAddresses)
     * [._handleBitcoinAddressInfoRequest()](#Hub+_handleBitcoinAddressInfoRequest)
     * [._handleBitcoinAddressBalanceRequest()](#Hub+_handleBitcoinAddressBalanceRequest)
     * [._handleBitcoinWalletTransactionsRequest()](#Hub+_handleBitcoinWalletTransactionsRequest)
-    * [._publishCoinjoinMessage(body, [opts])](#Hub+_publishCoinjoinMessage) ⇒ <code>boolean</code>
+    * [._publishCoinjoinMessage(body, [opts])](#Hub+_publishCoinjoinMessage) ⇒ <code>Message</code> \| <code>null</code>
+    * [._readFederationMailbox(federations, req)](#Hub+_readFederationMailbox) ⇒ <code>Object</code>
+    * [._federationViewer(req)](#Hub+_federationViewer) ⇒ <code>Promise.&lt;{role: string, key: (string\|null)}&gt;</code>
     * [._marketAgentAdminOk()](#Hub+_marketAgentAdminOk)
+    * [._handleWatchtowerAppointmentRequest(req, res)](#Hub+_handleWatchtowerAppointmentRequest)
     * [._handlePayjoinContributeRequest()](#Hub+_handlePayjoinContributeRequest)
-    * [._hubBitcoindJsonRpc()](#Hub+_hubBitcoindJsonRpc)
+    * [._handlePayjoinSessionCancelRequest()](#Hub+_handlePayjoinSessionCancelRequest)
+    * [._handlePayjoinSendsListRequest()](#Hub+_handlePayjoinSendsListRequest)
+    * [._handlePayjoinSendCreateRequest()](#Hub+_handlePayjoinSendCreateRequest)
+    * [._handlePayjoinSendViewRequest()](#Hub+_handlePayjoinSendViewRequest)
+    * [._handlePayjoinSendCancelRequest()](#Hub+_handlePayjoinSendCancelRequest)
+    * [._handlePayjoinOperationsRequest()](#Hub+_handlePayjoinOperationsRequest)
+    * [._handlePayjoinV2StubRequest()](#Hub+_handlePayjoinV2StubRequest)
+    * [._hubBitcoindJsonRpc(body, res, [opts])](#Hub+_hubBitcoindJsonRpc)
     * [._handleLightningChannelDeleteRequest()](#Hub+_handleLightningChannelDeleteRequest)
     * [._repairManagedRegtestSettingsJsonIfCorrupt()](#Hub+_repairManagedRegtestSettingsJsonIfCorrupt) ⇒ <code>void</code>
     * [._startPhase_diagnostics()](#Hub+_startPhase_diagnostics) ⇒ [<code>Hub</code>](#Hub)
+    * [._issueStartupAdminToken()](#Hub+_issueStartupAdminToken)
     * [.stop()](#Hub+stop) ⇒ [<code>Hub</code>](#Hub)
 
 <a name="new_Hub_new"></a>
@@ -300,25 +371,9 @@ Dedupe in-flight block-sync requests by `peer|hash`.
 UTF-8 byte length of last `commit()` STATE body (telemetry; avoids re-stringify).
 
 **Kind**: instance property of [<code>Hub</code>](#Hub)  
-<a name="Hub+_inventoryHtlcById"></a>
-
-### hub.\_inventoryHtlcById : <code>Map.&lt;string, Object&gt;</code>
-**Kind**: instance property of [<code>Hub</code>](#Hub)  
 <a name="Hub+_crowdfundingCampaigns"></a>
 
 ### hub.\_crowdfundingCampaigns : <code>Map.&lt;string, Object&gt;</code>
-**Kind**: instance property of [<code>Hub</code>](#Hub)  
-<a name="Hub+_desktopAuthSessions"></a>
-
-### hub.\_desktopAuthSessions : <code>Map.&lt;string, Object&gt;</code>
-**Kind**: instance property of [<code>Hub</code>](#Hub)  
-<a name="Hub+_delegationRegistry"></a>
-
-### hub.\_delegationRegistry : <code>Map.&lt;string, Object&gt;</code>
-**Kind**: instance property of [<code>Hub</code>](#Hub)  
-<a name="Hub+_delegationSignatureMessages"></a>
-
-### hub.\_delegationSignatureMessages : <code>Map.&lt;string, Object&gt;</code>
 **Kind**: instance property of [<code>Hub</code>](#Hub)  
 <a name="Hub+_outboundMessageTip"></a>
 
@@ -329,7 +384,7 @@ Previous signed AMP `Message.id` for `_appendFabricMessage` (D-020).
 <a name="Hub+_sidechainState"></a>
 
 ### hub.\_sidechainState
-Sidechain document + logical clock; see @fabric/core/functions/sidechainState
+Sidechain document + logical clock; see Chain.sidechain (`@fabric/core/types/chain`)
 
 **Kind**: instance property of [<code>Hub</code>](#Hub)  
 <a name="Hub+_sidechainSerialize"></a>
@@ -369,6 +424,19 @@ Validate document/file buffer size. Returns error object or null if valid.
 | --- | --- |
 | buf | <code>Buffer</code> \| <code>Uint8Array</code> | 
 
+<a name="Hub+_documentStoreHasRoom"></a>
+
+### hub.\_documentStoreHasRoom(bytes) ⇒ <code>boolean</code>
+Whether `documents/` still has room for `bytes` more under the operator's
+`DISK_ALLOCATION_MB` (no setting = no limit). The directory is measured at
+most once a minute; each admitted write is added to the total meanwhile.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type | Description |
+| --- | --- | --- |
+| bytes | <code>number</code> | raw document bytes (stored as base64 JSON) |
+
 <a name="Hub+_normalizePeerInput"></a>
 
 ### hub.\_normalizePeerInput()
@@ -399,6 +467,29 @@ Connect to a peer via the underlying Peer implementation, enforcing
 basic input validation and normalization.
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_configuredRedialAddresses"></a>
+
+### hub.\_configuredRedialAddresses() ⇒ <code>Array.&lt;string&gt;</code>
+`host:port` for each `settings.peers` and `settings.redialPeers` entry (pubkey pin dropped).
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_refreshPeerHostAddresses"></a>
+
+### hub.\_refreshPeerHostAddresses() ⇒ <code>Promise.&lt;void&gt;</code>
+Resolve the hostnames among the redial addresses, so a session core keyed by IP
+counts as connected. Each name is looked up again after `PEER_HOST_LOOKUP_TTL_MS`.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_redialConfiguredPeers"></a>
+
+### hub.\_redialConfiguredPeers() ⇒ <code>Array.&lt;string&gt;</code>
+Dial each configured `settings.peers` and `settings.redialPeers` entry that is
+neither connected nor being dialed. Core dials `peers` once at start and never
+again, so a failed first dial (or a dropped session) would otherwise last until
+restart. `redialPeers` are never dialed at boot, only here.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+**Returns**: <code>Array.&lt;string&gt;</code> - addresses dialed  
 <a name="Hub+_disconnectPeer"></a>
 
 ### hub.\_disconnectPeer()
@@ -412,6 +503,18 @@ Low-level send of a Message vector to a specific peer connection.
 Vector is `[type, JSON.stringify(payload)]`.
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_sendMessageToPeer"></a>
+
+### hub.\_sendMessageToPeer(addressInput, msg)
+Sign a built Message with the agent key and write it to one peer connection.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type |
+| --- | --- |
+| addressInput | <code>string</code> | 
+| msg | <code>Message</code> | 
+
 <a name="Hub+_sendGenericFabricEnvelopeToPeer"></a>
 
 ### hub.\_sendGenericFabricEnvelopeToPeer(addressInput, envelope)
@@ -474,7 +577,8 @@ Load the newest `messages/*.json` files when STATE restore skipped the log.
 <a name="Hub+_collectLocalDocumentInventoryItems"></a>
 
 ### hub.\_collectLocalDocumentInventoryItems() ⇒ <code>Array.&lt;object&gt;</code>
-Local document rows for [INVENTORY_RESPONSE](INVENTORY_RESPONSE) / Fabric resync (no HTLC enrichment).
+Local document rows for [INVENTORY_RESPONSE](INVENTORY_RESPONSE) / Fabric resync (priced rows carry their exchange listing):
+published documents whose blob this Hub holds.
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
 <a name="Hub+_mergeFabricResyncInventoryItems"></a>
@@ -496,6 +600,42 @@ Does not write `documents/<id>.json`; [GetDocument](GetDocument) still needs rep
 Optional Document Market policy (`documents.market` / `FABRIC_DOCUMENT_MARKET_*`).
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_documentMinPaymentConfirmations"></a>
+
+### hub.\_documentMinPaymentConfirmations() ⇒ <code>number</code>
+Confirmations a sale's payment needs before the document is handed over
+(`documents.minPaymentConfirmations`). An unconfirmed payment can be replaced.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_purchaseClaimPending"></a>
+
+### hub.\_purchaseClaimPending(paid) ⇒ <code>Object</code> \| <code>null</code>
+A purchase claim whose payment is still short of the confirmations a sale needs.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+**Returns**: <code>Object</code> \| <code>null</code> - the pending result, or null once the payment may be redeemed  
+
+| Param | Type | Description |
+| --- | --- | --- |
+| paid | <code>Object</code> | result of `_l1PaymentVerificationDetail` |
+
+<a name="Hub+_inventoryResponsePayloads"></a>
+
+### hub.\_inventoryResponsePayloads(kind, items, [targetId], [originName]) ⇒ <code>Array.&lt;object&gt;</code>
+Inventory reply payloads for one request. A seller's whole catalog (with an
+HTLC quote per priced document) outgrows one frame, so documents go out as
+pages that share an `inventoryId`, each sized to the frame cap the requesting
+connection advertised; an item too large for any frame is left out.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type | Description |
+| --- | --- | --- |
+| kind | <code>string</code> |  |
+| items | <code>Array.&lt;object&gt;</code> |  |
+| [targetId] | <code>string</code> | requester Fabric id |
+| [originName] | <code>string</code> | connection the request came in on |
+
 <a name="Hub+_accumulatePeerDocumentInventory"></a>
 
 ### hub.\_accumulatePeerDocumentInventory(message, [origin]) ⇒ <code>Array.&lt;object&gt;</code>
@@ -518,6 +658,38 @@ Publish or raise a local listing when we hold the blob and a cheaper remote offe
 | Param | Type | Description |
 | --- | --- | --- |
 | [documentIds] | <code>Array.&lt;string&gt;</code> | limit to these ids; omit to scan offers against local files |
+
+<a name="Hub+_seedableDocument"></a>
+
+### hub.\_seedableDocument(id) ⇒ <code>boolean</code>
+A convergent tree the agent Peer received and still holds chunk by chunk:
+republished as the same tree (`Peer#seedDocument`), never resealed, so
+buyers see one root and one set of chunks across every seller.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type |
+| --- | --- |
+| id | <code>string</code> | 
+
+<a name="Hub+_documentSalesRefusal"></a>
+
+### hub.\_documentSalesRefusal() ⇒ <code>string</code> \| <code>null</code>
+Why a priced document sale can't start here, or null when it can. Priced
+documents sell through document exchanges, which stay off mainnet until
+they have been reviewed there; claims of exchanges already funded go on.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_seededDocumentMeta"></a>
+
+### hub.\_seededDocumentMeta(id) ⇒ <code>Object</code>
+Listing state of a seeded tree, from the agent Peer's sealed catalog.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type |
+| --- | --- |
+| id | <code>string</code> | 
 
 <a name="Hub+_publishHeldDocumentAtPrice"></a>
 
@@ -581,6 +753,17 @@ Log-only heap / retainer snapshot for agents (PM2 stdout). Does not mutate
 durable stores — full replay of `messages/` + documents + STATE remains.
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_writeHeapSnapshot"></a>
+
+### hub.\_writeHeapSnapshot(reason) ⇒ <code>string</code> \| <code>null</code>
+Write a V8 heap snapshot under `<store>/heap/`.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type |
+| --- | --- |
+| reason | <code>string</code> | 
+
 <a name="Hub+_startHeapTelemetry"></a>
 
 ### hub.\_startHeapTelemetry() ⇒ <code>void</code>
@@ -656,6 +839,101 @@ For **regtest**, also appends `hub.fabric.pub:18444` unless `FABRIC_BITCOIN_SKIP
 is set or `settings.bitcoin.skipPlaynetPeer` is true (this host is the playnet seed).
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_networkJoinSettings"></a>
+
+### hub.\_networkJoinSettings() ⇒ <code>Object</code>
+Bitcoin addnode targets and Fabric peers saved for joining a private network.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_applyNetworkJoinLive"></a>
+
+### hub.\_applyNetworkJoinLive([join]) ⇒ <code>Promise.&lt;{addnodes: Array.&lt;Object&gt;, peers: Array.&lt;Object&gt;}&gt;</code>
+Apply network-join targets now: bitcoind `addnode … add` and Fabric dials.
+Failures are reported per target and never thrown.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type |
+| --- | --- |
+| [join] | <code>Object</code> | 
+| [join.addnodes] | <code>Array.&lt;string&gt;</code> | 
+| [join.peers] | <code>Array.&lt;string&gt;</code> | 
+
+<a name="Hub+_rpcImportNetworkProfile"></a>
+
+### hub.\_rpcImportNetworkProfile(body) ⇒ <code>Promise.&lt;Object&gt;</code>
+Admin: save and apply a `FabricLocalNetworkProfile` (from `npm run deploy`).
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type | Description |
+| --- | --- | --- |
+| body | <code>Object</code> | `{ adminToken, profile }` |
+
+<a name="Hub+_hubWalletOwnsAddress"></a>
+
+### hub.\_hubWalletOwnsAddress(address) ⇒ <code>Promise.&lt;boolean&gt;</code>
+Does the Hub wallet own `address`? Used before the Hub contributes a coin
+to a Payjoin output paying it. Throws when the wallet cannot answer
+(callers fail closed).
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type |
+| --- | --- |
+| address | <code>string</code> | 
+
+<a name="Hub+_hubWalletRpc"></a>
+
+### hub.\_hubWalletRpc(method, [params]) ⇒ <code>Promise.&lt;\*&gt;</code>
+RPC against the Hub's named wallet (Payjoin sender and ownership checks).
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type |
+| --- | --- |
+| method | <code>string</code> | 
+| [params] | <code>Array</code> | 
+
+<a name="Hub+_payjoinHook"></a>
+
+### hub.\_payjoinHook(opId) ⇒ <code>Object</code>
+Payjoin hook for a Hub operation ([module:payjoinInternalOperations](module:payjoinInternalOperations)).
+Stub and not-applicable operations answer `{ payjoin: false, reason }`.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type |
+| --- | --- |
+| opId | <code>string</code> | 
+
+<a name="Hub+_paymentDestination"></a>
+
+### hub.\_paymentDestination(body) ⇒ <code>Object</code>
+Split a payment destination into an address and, when it is a BIP21 URI
+with `pj=`, that URI.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type | Description |
+| --- | --- | --- |
+| body | <code>Object</code> | `{ bip21?, to?, address? }` |
+
+<a name="Hub+_maybePayjoinSend"></a>
+
+### hub.\_maybePayjoinSend(body, amountSats) ⇒ <code>Promise.&lt;(Object\|null)&gt;</code>
+Pay through Payjoin when `walletSend` is enabled and the destination has `pj=`.
+Returns null when Payjoin does not apply (pay the plain address);
+throws when it applies and fails (nothing was broadcast).
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+**Returns**: <code>Promise.&lt;(Object\|null)&gt;</code> - send view  
+
+| Param | Type | Description |
+| --- | --- | --- |
+| body | <code>Object</code> | payment request |
+| amountSats | <code>number</code> |  |
+
 <a name="Hub+_wireHttpOptionsContract"></a>
 
 ### hub.\_wireHttpOptionsContract()
@@ -675,6 +953,12 @@ OPTIONS `services.faucet` from live Bitcoin / Beacon state (regtest only).
 
 ### hub.\_distributedFederationPersisted() ⇒ <code>Object</code> \| <code>undefined</code>
 Persisted federation policy from `stores/hub/STATE` `.settings.DISTRIBUTED_FEDERATION`, when present.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_getDistributedFederationPolicyForImport"></a>
+
+### hub.\_getDistributedFederationPolicyForImport() ⇒ <code>Object</code> \| <code>null</code>
+The operator's saved single federation policy, for import as a named federation.
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
 <a name="Hub+_federationRegistryScanEnabled"></a>
@@ -789,17 +1073,72 @@ Persist opaque AMP bytes from a Peer `contract:message` event.
 | --- | --- |
 | ev | <code>object</code> | 
 
-<a name="Hub+_drainContractMessageQueueToPeer"></a>
+<a name="Hub+_fabricIdForConnection"></a>
 
-### hub.\_drainContractMessageQueueToPeer(addressInput, [opts]) ⇒ <code>Object</code>
-Later-relay: write pending opaque frames to a newly opened peer connection.
+### hub.\_fabricIdForConnection(address) ⇒ <code>string</code> \| <code>null</code>
+Fabric id the session handshake bound to a live connection.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type | Description |
+| --- | --- | --- |
+| address | <code>string</code> | connection `host:port` |
+
+<a name="Hub+_connectionsForFabricId"></a>
+
+### hub.\_connectionsForFabricId(fabricId) ⇒ <code>Array.&lt;string&gt;</code>
+Live connections bound to one Fabric id, connections this Hub dialed first.
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
 
 | Param | Type |
 | --- | --- |
-| addressInput | <code>string</code> | 
-| [opts] | <code>Object</code> | 
+| fabricId | <code>string</code> | 
+
+<a name="Hub+_drainMailboxForConnection"></a>
+
+### hub.\_drainMailboxForConnection(address) ⇒ <code>object</code> \| <code>null</code>
+Drain a connection's mailbox once its session has named the peer.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+**Returns**: <code>object</code> \| <code>null</code> - the drain result, or null when skipped  
+
+| Param | Type |
+| --- | --- |
+| address | <code>string</code> | 
+
+<a name="Hub+_watchConnectionIdentity"></a>
+
+### hub.\_watchConnectionIdentity(address)
+Fallback for a core Peer without `peer:session`: wait for the handshake to
+bind the connection's identity, then drain its mailbox.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type |
+| --- | --- |
+| address | <code>string</code> | 
+
+<a name="Hub+_bindContractMailboxEvents"></a>
+
+### hub.\_bindContractMailboxEvents()
+Drain each peer's mailbox once its session names it (`peer:session`, or the
+identity watch on cores without that event).
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_drainContractMessageQueueToPeer"></a>
+
+### hub.\_drainContractMessageQueueToPeer(input, [opts]) ⇒ <code>Object</code>
+Later-relay: write pending opaque frames to a peer's mailbox over one of
+its connections. Delivery is tracked per Fabric id; a connection whose
+session hasn't named the peer gets nothing.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type | Description |
+| --- | --- | --- |
+| input | <code>string</code> | connection `host:port` or Fabric id |
+| [opts] | <code>Object</code> |  |
 
 <a name="Hub+_reEnrichAcceptedTrackedContracts"></a>
 
@@ -818,15 +1157,27 @@ Idempotent for a stable validator set; network overlays apply at Accept/re-enric
 <a name="Hub+_verifyOperatorAdminToken"></a>
 
 ### hub.\_verifyOperatorAdminToken(token) ⇒ <code>boolean</code>
-Local developer env is the production publisher: Hub `_rootKey` (HD master)
-and Peer `agent.key` (BIP44 child) share `FABRIC_XPRV`. Accept tokens minted
-from either.
+Admin tokens are signed by the Hub identity key (`m/44'/F'/0'/0/0` of
+`FABRIC_XPRV` on the Hub's network — the Peer's identity), never the root.
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
 
 | Param | Type |
 | --- | --- |
 | token | <code>string</code> | 
+
+<a name="Hub+_rpcCallerIsOperator"></a>
+
+### hub.\_rpcCallerIsOperator(params) ⇒ <code>boolean</code>
+Whether a JSON-RPC caller may use operator-only methods: an admin token in any object
+param (`adminToken` or `token`), or a same-origin / non-browser HTTP call over loopback
+([_isLocalRpcRequest](#Hub+_isLocalRpcRequest)). WebSocket calls are never local and need the token.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type | Description |
+| --- | --- | --- |
+| params | <code>Array</code> | JSON-RPC params |
 
 <a name="Hub+_syncTrackedContractDigestsFromSidechainUnlocked"></a>
 
@@ -846,6 +1197,21 @@ Contract Statechain head for an accepted CONTRACT_PUBLISH namespace (ADR-001).
 | Param | Type |
 | --- | --- |
 | params | <code>Object</code> | 
+
+<a name="Hub+_applicationContractJson"></a>
+
+### hub.\_applicationContractJson(contractId) ⇒ <code>Object</code> \| <code>null</code>
+Application contract view for `GET /contracts/:id`: the tracked
+CONTRACT_PUBLISH entry (pending or accepted), its Statechain head when
+accepted, the root-journal patches that sealed it under
+`/namespaces/<id>`, the opaque CONTRACT_MESSAGE queue (no frame bytes),
+and the log entries that name it. Null when the id is not tracked.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type |
+| --- | --- |
+| contractId | <code>string</code> | 
 
 <a name="Hub+_submitContractSidechainStatePatch"></a>
 
@@ -913,7 +1279,7 @@ Same restore policy as reorg: snapshot → digest-match → genesis, then replay
 <a name="Hub+_federationAuthorityPublisher"></a>
 
 ### hub.\_federationAuthorityPublisher([validators]) ⇒ <code>string</code> \| <code>null</code>
-Soft-tier publisher for federation vault + Beacon ARC (hub root key, else first validator).
+Soft-tier publisher for federation vault + Beacon ARC (hub cosigner key, else first validator).
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
 
@@ -987,6 +1353,12 @@ Confirmed wallet sends leave the mempool; without a ready txindex,
 | bitcoin | <code>Object</code> | Bitcoin service |
 | txid | <code>string</code> |  |
 
+<a name="Hub+_findL1TxInRecentBlocks"></a>
+
+### hub.\_findL1TxInRecentBlocks()
+Look up a confirmed transaction by block hash when txindex is unavailable.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
 <a name="Hub+_l1PaymentVerificationDetail"></a>
 
 ### hub.\_l1PaymentVerificationDetail() ⇒ <code>Object</code>
@@ -1032,47 +1404,33 @@ Label txs that pay to a Payjoin session deposit address (BIP21 deposit flow).
 
 <a name="Hub+_sealDocumentForPricedPublish"></a>
 
-### hub.\_sealDocumentForPricedPublish(documentId, parsed) ⇒ <code>Promise.&lt;{parsed: object, key: Buffer}&gt;</code>
-Seal a document for priced publish: ciphertext-at-rest + hub-only content key K.
+### hub.\_sealDocumentForPricedPublish(documentId, parsed) ⇒ <code>Promise.&lt;{parsed: object, doc: Object}&gt;</code>
+Seal a document for a priced listing: every blob under its own random key
+(`functions/hubSealedDocument`). The public file keeps only ciphertext;
+the keys go to the private `documents/<id>.sealed`. Already sealed: the
+seller's [Document](Document) is rebuilt from both.
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
+**Returns**: <code>Promise.&lt;{parsed: object, doc: Object}&gt;</code> - `doc` is the core sealed Document  
 
 | Param | Type | Description |
 | --- | --- | --- |
 | documentId | <code>string</code> |  |
 | parsed | <code>object</code> | documents/{id}.json body |
 
-<a name="Hub+_sendHtlcKeyRevealToPeer"></a>
+<a name="Hub+_sendDocumentToPeerAddress"></a>
 
-### hub.\_sendHtlcKeyRevealToPeer(address, payload, [relayMeta])
-Buyer-targeted HTLC key reveal (never embed preimage in relayed file chunks).
+### hub.\_sendDocumentToPeerAddress(address, docOrId, [fileRelayMeta]) ⇒ <code>Promise.&lt;{status: string, document: (Object\|undefined), message: (string\|undefined)}&gt;</code>
+Send document bytes to a connected peer (P2P_FILE_SEND chunks).
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
 
 | Param | Type | Default | Description |
 | --- | --- | --- | --- |
-| address | <code>string</code> |  | next-hop connection key |
-| payload | <code>object</code> |  |  |
-| [relayMeta] | <code>Object</code> \| <code>null</code> | <code></code> |  |
+| address | <code>string</code> |  | Peer connection key (host:port) — immediate next hop. |
+| docOrId | <code>string</code> \| <code>Object</code> |  | Document id or in-memory `{ id, contentBase64, ... }`. Plaintext only: a sealed document is sold through a document exchange. |
+| [fileRelayMeta] | <code>Object</code> \| <code>null</code> | <code></code> | When set, each chunk includes `deliveryFabricId` / `fileRelayTtl` so intermediaries can forward. |
 
-<a name="Hub+_getInventoryHtlcSellerReveal"></a>
-
-### hub.\_getInventoryHtlcSellerReveal(body)
-Admin-only: preimage + scripts for seller on-chain claim tooling (see INVENTORY_HTLC_ONCHAIN.md).
-
-**Kind**: instance method of [<code>Hub</code>](#Hub)  
-
-| Param | Type | Description |
-| --- | --- | --- |
-| body | <code>Object</code> | { settlementId, adminToken|token } |
-
-<a name="Hub+_claimInventoryHtlcOnChain"></a>
-
-### hub.\_claimInventoryHtlcOnChain()
-Admin-only: build, sign (hub Fabric identity key), and broadcast seller claim for a funded inventory HTLC.
-Params: { settlementId, adminToken|token, toAddress?, destinationAddress?, feeSats? }
-
-**Kind**: instance method of [<code>Hub</code>](#Hub)  
 <a name="Hub+_rpcBroadcastSignedTransaction"></a>
 
 ### hub.\_rpcBroadcastSignedTransaction()
@@ -1080,31 +1438,18 @@ JSON-RPC: relay a signed raw tx to bitcoind. On regtest (or if settings.bitcoin.
 no admin token; otherwise requires adminToken.
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
-<a name="Hub+_handleHttpJsonRpcRequest"></a>
+<a name="Hub+_isLocalRpcRequest"></a>
 
-### hub.\_handleHttpJsonRpcRequest()
-HTTP JSON-RPC for the same method set as WebSocket `JSONCall` (`this.http._registerMethod`).
-Registered as an explicit route so `POST /services/rpc` is not handled by the SPA `POST /*`
-resource path (which would return 500 for unknown POST /services/...).
-
-**Kind**: instance method of [<code>Hub</code>](#Hub)  
-<a name="Hub+_normBitcoinChainHeight"></a>
-
-### hub.\_normBitcoinChainHeight()
-Returns minimal public Bitcoin status for global state / GetNetworkStatus.
-Excludes balance, beacon, blockchain, networkInfo, mempoolInfo, recentBlocks, recentTransactions.
-
-**Kind**: instance method of [<code>Hub</code>](#Hub)  
-<a name="Hub+_redactBitcoinStatusForNonAdmin"></a>
-
-### hub.\_redactBitcoinStatusForNonAdmin(full) ⇒ <code>object</code>
-Removes Hub-wallet-specific fields from [_collectBitcoinStatus](_collectBitcoinStatus) for unauthenticated HTTP clients.
+### hub.\_isLocalRpcRequest(req) ⇒ <code>boolean</code>
+Whether an HTTP JSON-RPC call gets loopback privileges (such as `CreateDocument` `filePath`
+ingest). A page on another site that reaches 127.0.0.1 (CORS is `*`) is a loopback socket
+too, so only same-origin or non-browser callers count.
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
 
-| Param | Type |
-| --- | --- |
-| full | <code>object</code> | 
+| Param | Type | Description |
+| --- | --- | --- |
+| req | <code>Object</code> | Express request |
 
 <a name="Hub+_resolveBitcoinDocumentInventoryPriceSats"></a>
 
@@ -1115,7 +1460,7 @@ Positive sats listed on Bitcoin block/tx Fabric documents for inventory HTLC (`p
 
 | Param | Type |
 | --- | --- |
-| kind | <code>&#x27;block&#x27;</code> \| <code>&#x27;transaction&#x27;</code> | 
+| kind | <code>&#x27;block&#x27;</code> \| <code>&#x27;transaction&#x27;</code> \| <code>&#x27;rawBlock&#x27;</code> | 
 
 <a name="Hub+_dropLocalPublishedBitcoinIndexBelowPruneHeight"></a>
 
@@ -1130,18 +1475,12 @@ Local-only: does not append Fabric `Tombstone` (catalogs may diverge; Beacon + P
 Push sanitized Bitcoin status to browsers (wallet-safe fields only).
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
-<a name="Hub+_broadcastBitcoinBlockToFabricPeers"></a>
+<a name="Hub+_getBlockRelay"></a>
 
-### hub.\_broadcastBitcoinBlockToFabricPeers(payload)
-Gossip the local chain tip to Fabric P2P peers (signed with the agent identity key).
-Incoming tips are relayed by Fabric `Peer` (Bitcoin block opcode). Use the `BitcoinBlock` vector label so encoders map to the correct opcode (not all cores accept `BITCOIN_BLOCK` as the constructor label).
+### hub.\_getBlockRelay() ⇒ <code>BlockRelay</code>
+Block relay telemetry + compact block relay (`services/blockRelay.js`), created on first use.
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
-
-| Param | Type | Description |
-| --- | --- | --- |
-| payload | <code>object</code> | Same shape as `BitcoinBlock` Fabric message log (tip, height, network, at, …) |
-
 <a name="Hub+_ingestP2pBitcoinBlockForFabricLog"></a>
 
 ### hub.\_ingestP2pBitcoinBlockForFabricLog(payload, [originName])
@@ -1168,6 +1507,22 @@ Persist a compact Bitcoin block summary as a Fabric Document and publish it to t
 | --- | --- | --- |
 | block | <code>object</code> | — Bitcoin Core `getblock` verbosity 2 JSON |
 | networkName | <code>string</code> \| <code>null</code> |  |
+
+<a name="Hub+_ensureBitcoinRawBlockDocument"></a>
+
+### hub.\_ensureBitcoinRawBlockDocument(payload) ⇒ <code>Promise.&lt;boolean&gt;</code>
+Store a full raw block (consensus serialization) as a published Document
+other peers can buy (`bitcoin.documentRawBlocks`, off by default: it keeps a
+second copy of every block beside bitcoind's). The content is split into the
+normal 32 KiB blobs on delivery. Idempotent per block; follows the prune
+retention of the other Bitcoin documents via `bitcoinHeight`.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+**Returns**: <code>Promise.&lt;boolean&gt;</code> - whether a new document was stored  
+
+| Param | Type | Description |
+| --- | --- | --- |
+| payload | <code>Object</code> | `Bitcoin` `rawBlock` event |
 
 <a name="Hub+_ensureBitcoinTransactionPublishedDocuments"></a>
 
@@ -1214,10 +1569,13 @@ Derive + publish a hallmark for the current tip (admin RPC helper).
 
 <a name="Hub+_handleBitcoinTransactionUpdate"></a>
 
-### hub.\_handleBitcoinTransactionUpdate()
+### hub.\_handleBitcoinTransactionUpdate() ⇒ <code>Promise.&lt;void&gt;</code> \| <code>undefined</code>
 Wallet / mempool refresh on transaction-related ZMQ (no new chain tip).
+bitcoind announces every mempool admission, so the refresh trails them:
+at most one per `bitcoin.transactionStatusMs` (default 5 s).
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
+**Returns**: <code>Promise.&lt;void&gt;</code> \| <code>undefined</code> - The scheduled refresh, or nothing when one is already due.  
 <a name="Hub+_collectSelfDestructRemovalTargets"></a>
 
 ### hub.\_collectSelfDestructRemovalTargets() ⇒ <code>Array.&lt;string&gt;</code>
@@ -1245,6 +1603,34 @@ next process boot (and this process's commit()) keep IS_CONFIGURED.
 | --- | --- |
 | initialConfig | <code>Object</code> | 
 
+<a name="Hub+_federationPrivateDeliveryAllowed"></a>
+
+### hub.\_federationPrivateDeliveryAllowed() ⇒ <code>boolean</code>
+Federation member URLs come from invites. A Hub with a public origin never
+posts to loopback or private-network hosts; a local or LAN Hub may.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_firstRunSetupRequestError"></a>
+
+### hub.\_firstRunSetupRequestError(req) ⇒ <code>string</code> \| <code>null</code>
+Why a first-run setup call (admin token mint, binary install) is refused,
+or null. Before setup, whoever reaches `POST /settings` gets the admin
+token, and CORS is `*`: a page on another site could mint it through
+127.0.0.1. So a browser call must come from this Hub's own page, and
+without the setup secret only a loopback caller qualifies.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type | Description |
+| --- | --- | --- |
+| req | <code>Object</code> | Express request |
+
+<a name="Hub+collectSystemChecks"></a>
+
+### hub.collectSystemChecks() ⇒ <code>Promise.&lt;Array.&lt;object&gt;&gt;</code>
+Bitcoin and Lightning presence for setup. Downstream apps append their own rows.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
 <a name="Hub+_startManagedChainsAfterSetup"></a>
 
 ### hub.\_startManagedChainsAfterSetup([initialConfig]) ⇒ <code>Promise.&lt;void&gt;</code>
@@ -1256,6 +1642,26 @@ After first-time setup or a binaries install, start deferred managed bitcoind / 
 | --- | --- |
 | [initialConfig] | <code>object</code> | 
 
+<a name="Hub+torOrigin"></a>
+
+### hub.torOrigin() ⇒ <code>string</code> \| <code>null</code>
+`http://<address>.onion` while the onion service is on (the key is created
+on first use, so the origin is known before Tor starts), else null.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_restartTor"></a>
+
+### hub.\_restartTor()
+(Re)start the onion service from `settings.tor`; stops it when disabled.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_handleTorServiceRequest"></a>
+
+### hub.\_handleTorServiceRequest()
+`GET /services/tor`: full status for an admin; others see the address only
+when `tor.advertise` is on and the service is running.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
 <a name="Hub+_rebindHttpForSharedModeIfChanged"></a>
 
 ### hub.\_rebindHttpForSharedModeIfChanged()
@@ -1314,6 +1720,58 @@ Validates inputs pay the campaign vault, `crowdfundingTaproot.finalizeCrowdfundP
 Normalize xpub version bytes for the given network (regtest/testnet use testnet bytes).
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_scanWalletDescriptors"></a>
+
+### hub.\_scanWalletDescriptors(bitcoin, xpub, [network], [standardXpub])
+`scantxoutset` over an account wallet: wpkh receive + change of the SegWit
+account xpub and, when given, pkh + wpkh receive + change of the standard
+account xpub. Each unspent is tagged `account` (`segwit` | `standard`) and
+`script` (`wpkh` | `pkh`).
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type | Default | Description |
+| --- | --- | --- | --- |
+| bitcoin | <code>object</code> |  |  |
+| xpub | <code>string</code> |  | SegWit account xpub (`m/84'/B'/n'`) |
+| [network] | <code>string</code> | <code>&quot;mainnet&quot;</code> |  |
+| [standardXpub] | <code>string</code> |  | Standard account xpub (`m/44'/B'/n'`) |
+
+<a name="Hub+_xpubFingerprintHex"></a>
+
+### hub.\_xpubFingerprintHex(xpub) ⇒ <code>string</code>
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+**Returns**: <code>string</code> - Hex fingerprint of the key itself (the origin Core reports for its children), or ''.  
+
+| Param | Type |
+| --- | --- |
+| xpub | <code>string</code> | 
+
+<a name="Hub+_walletUnspentTags"></a>
+
+### hub.\_walletUnspentTags(unspent, fingerprints) ⇒ <code>Object</code>
+Account and script of a scanned unspent, from its descriptor's key origin.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type |
+| --- | --- |
+| unspent | <code>object</code> | 
+| fingerprints | <code>Object</code> | 
+
+<a name="Hub+_bitcoinStandardXpubFromRequest"></a>
+
+### hub.\_bitcoinStandardXpubFromRequest(req) ⇒ <code>string</code>
+Standard account xpub sent beside the SegWit one (`X-Fabric-Xpub-Standard`,
+body `standardXpub`, or `?standardXpub=`). Only a well-formed extended
+public key is accepted.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type |
+| --- | --- |
+| req | <code>object</code> | 
+
 <a name="Hub+_extractOptionalAdminTokenFromRequest"></a>
 
 ### hub.\_extractOptionalAdminTokenFromRequest(req) ⇒ <code>string</code> \| <code>null</code>
@@ -1400,19 +1858,18 @@ Watch-only xpub balance (scantxoutset on BIP84 descriptors) + optional mempool a
 | addressesParam | <code>string</code> |  | 
 | limit | <code>number</code> | <code>50</code> | 
 
-<a name="Hub+_bitcoinXpubFromRequest"></a>
+<a name="Hub+_bitcoinXpubBodyOrQuery"></a>
 
-### hub.\_bitcoinXpubFromRequest(req) ⇒ <code>string</code>
-Resolve watch-only xpub from a request without preferring query strings
-(which land in access logs). Order: `X-Fabric-Xpub` header → JSON body
-`xpub` → `?xpub=` (legacy).
+### hub.\_bitcoinXpubBodyOrQuery()
+A JSON body field (POST keeps the wallet out of URLs and logs), else the query.
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_bitcoinXpubAddressesFromRequest"></a>
 
-| Param | Type |
-| --- | --- |
-| req | <code>object</code> | 
+### hub.\_bitcoinXpubAddressesFromRequest()
+Watched addresses as a comma list, from a JSON body (string or array) or `?addresses=`.
 
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
 <a name="Hub+_filterMempoolPaymentSummariesForAddresses"></a>
 
 ### hub.\_filterMempoolPaymentSummariesForAddresses(bitcoin, watchAddrs, limit)
@@ -1450,7 +1907,7 @@ created our UTXOs). Requires txindex for getrawtransaction.
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
 <a name="Hub+_publishCoinjoinMessage"></a>
 
-### hub.\_publishCoinjoinMessage(body, [opts]) ⇒ <code>boolean</code>
+### hub.\_publishCoinjoinMessage(body, [opts]) ⇒ <code>Message</code> \| <code>null</code>
 Put a coinjoin `CONTRACT_MESSAGE` on the Fabric mesh. Sealed round
 messages go out under a throwaway key so the wire signature does not
 name this Hub (the round key inside authenticates them).
@@ -1459,8 +1916,38 @@ name this Hub (the round key inside authenticates them).
 
 | Param | Type | Description |
 | --- | --- | --- |
-| body | <code>Object</code> | `functions/coinjoin` `toContractMessage` output |
+| body | <code>Object</code> | `Coinjoin.toContractMessage` output |
 | [opts] | <code>Object</code> | `{ anonymous }` |
+
+<a name="Hub+_readFederationMailbox"></a>
+
+### hub.\_readFederationMailbox(federations, req) ⇒ <code>Object</code>
+`GET /services/federations/messages`: frames for the member whose key
+signed the `X-Fabric-Mailbox` proof (a core `DELEGATION_MAILBOX_FETCH`,
+which names the pubkey and `since`, one of this Hub's pinned origins, and
+purpose `federation-mailbox`; each nonce works once). A bare `?pubkey=`
+is refused, so nobody can list another member's federations.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type |
+| --- | --- |
+| federations | <code>Object</code> | 
+| req | <code>Object</code> | 
+
+<a name="Hub+_federationViewer"></a>
+
+### hub.\_federationViewer(req) ⇒ <code>Promise.&lt;{role: string, key: (string\|null)}&gt;</code>
+Who is reading a federation page: the operator (admin token) sees every
+federation; a Passport session that disclosed its cosigner key is a member
+and sees the federations that list that key; any other session is
+`signedIn`, and a request without one is `anonymous`. Neither sees any.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type |
+| --- | --- |
+| req | <code>Object</code> | 
 
 <a name="Hub+_marketAgentAdminOk"></a>
 
@@ -1468,6 +1955,20 @@ name this Hub (the round key inside authenticates them).
 Admin token (Bearer or body) gate shared by the agent write routes.
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_handleWatchtowerAppointmentRequest"></a>
+
+### hub.\_handleWatchtowerAppointmentRequest(req, res)
+`POST /services/watchtower/appointments`. A current Passport session may
+file for its own key. A registered Fabric peer may file for its own key
+without a session. Anyone else is refused.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type |
+| --- | --- |
+| req | <code>object</code> | 
+| res | <code>object</code> | 
+
 <a name="Hub+_handlePayjoinContributeRequest"></a>
 
 ### hub.\_handlePayjoinContributeRequest()
@@ -1476,14 +1977,66 @@ Admin: run the BIP78 receiver contribution for the session's latest proposal (or
 Body may carry BIP78 parameters as `bip78Params` ({ additionalfeeoutputindex, maxadditionalfeecontribution, minfeerate }).
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
-<a name="Hub+_hubBitcoindJsonRpc"></a>
+<a name="Hub+_handlePayjoinSessionCancelRequest"></a>
 
-### hub.\_hubBitcoindJsonRpc()
-POST /services/bitcoin with body { jsonrpc: '2.0', method, params: [], id }.
-- verifymessage: implemented locally (no bitcoind) using tiny-secp256k1 + bitcoinjs-lib.
-- other methods: forwarded to Fabric Bitcoin service RPC when available (passthrough to bitcoind).
+### hub.\_handlePayjoinSessionCancelRequest()
+POST /services/payjoin/sessions/:sessionId/cancel — admin (SatoshiPortal `cancelReceive`).
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_handlePayjoinSendsListRequest"></a>
+
+### hub.\_handlePayjoinSendsListRequest()
+GET /services/payjoin/sends — admin.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_handlePayjoinSendCreateRequest"></a>
+
+### hub.\_handlePayjoinSendCreateRequest()
+POST /services/payjoin/sends — admin (SatoshiPortal `send`): pay `{ bip21, feeRateSatVb?, maxAdditionalFeeContributionSats?, dryRun? }`
+from the Hub wallet through BIP78. Needs `walletSend` enabled (`FABRIC_PAYJOIN_INTERNAL=1`). Nothing is broadcast when the receiver fails.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_handlePayjoinSendViewRequest"></a>
+
+### hub.\_handlePayjoinSendViewRequest()
+GET /services/payjoin/sends/:sendId — admin.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_handlePayjoinSendCancelRequest"></a>
+
+### hub.\_handlePayjoinSendCancelRequest()
+POST /services/payjoin/sends/:sendId/cancel — admin (SatoshiPortal `cancelSend`).
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_handlePayjoinOperationsRequest"></a>
+
+### hub.\_handlePayjoinOperationsRequest()
+GET /services/payjoin/operations — which Hub operations settle through Payjoin here.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_handlePayjoinV2StubRequest"></a>
+
+### hub.\_handlePayjoinV2StubRequest()
+/services/payjoin/v2[/…] — BIP77 OHTTP directory stub.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+<a name="Hub+_hubBitcoindJsonRpc"></a>
+
+### hub.\_hubBitcoindJsonRpc(body, res, [opts])
+POST /services/bitcoin with body { jsonrpc: '2.0', method, params: [], id }.
+- verifymessage: implemented locally (no bitcoind) using tiny-secp256k1 + bitcoinjs-lib.
+- other methods: forwarded to Fabric Bitcoin service RPC when available (passthrough to bitcoind),
+  subject to [bitcoindRpcAccess](bitcoindRpcAccess): read-only methods are public, the rest need the admin token.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
+
+| Param | Type | Description |
+| --- | --- | --- |
+| body | <code>Object</code> | JSON-RPC request body |
+| res | <code>Object</code> | Express response |
+| [opts] | <code>Object</code> |  |
+| [opts.isAdmin] | <code>boolean</code> | caller presented a valid admin token |
+
 <a name="Hub+_handleLightningChannelDeleteRequest"></a>
 
 ### hub.\_handleLightningChannelDeleteRequest()
@@ -1505,6 +2058,13 @@ Start the instance.
 
 **Kind**: instance method of [<code>Hub</code>](#Hub)  
 **Returns**: [<code>Hub</code>](#Hub) - Instance of the [Hub](#Hub).  
+<a name="Hub+_issueStartupAdminToken"></a>
+
+### hub.\_issueStartupAdminToken()
+Sign the admin token while the store is still unconfigured. `scripts/hub.js`
+turns this on and writes the operator copy; setup later returns the same token.
+
+**Kind**: instance method of [<code>Hub</code>](#Hub)  
 <a name="Hub+stop"></a>
 
 ### hub.stop() ⇒ [<code>Hub</code>](#Hub)
@@ -1523,6 +2083,12 @@ Off by default. See `functions/documentInventoryMarket.js`.
 
 ## fabricPeerId
 Stable Fabric P2P identity (secp256k1 pubkey hex) for sharing — does not change with contract state.
+
+**Kind**: global variable  
+<a name="fabricIdentityId"></a>
+
+## fabricIdentityId
+Bech32 `id1…` that peers put in `target` (e.g. `RequestPeerInventory` `inventoryTarget`).
 
 **Kind**: global variable  
 <a name="bitcoin"></a>
@@ -1573,6 +2139,12 @@ Per-request loopback flag for HTTP JSON-RPC (avoids racing a Hub instance field)
 Ping/pong keep genesis parent. Durable Hub log frames (including GENESIS_MESSAGE) chain AMP `parent`.
 
 **Kind**: global constant  
+<a name="FABRIC_BITCOIN_RAW_BLOCK_DOC_MIME"></a>
+
+## FABRIC\_BITCOIN\_RAW\_BLOCK\_DOC\_MIME
+Full raw Bitcoin block, consensus serialization (opt-in `documentRawBlocks`).
+
+**Kind**: global constant  
 <a name="BITCOIN_TX_DOC_INDEX_MAX_TXS"></a>
 
 ## BITCOIN\_TX\_DOC\_INDEX\_MAX\_TXS
@@ -1584,6 +2156,48 @@ Skip per-tx Fabric documents when a block has more than this many txs (mainnet s
 ## HUB\_SELF\_DESTRUCT\_CONFIRM\_PHRASE
 Body field `confirmPhrase` for [Hub#_handleSettingsSelfDestructRequest](Hub#_handleSettingsSelfDestructRequest) must match exactly (admin-only).
 Wipes writable `stores/` and `logs/` under [hubStoreRoot](#hubStoreRoot) after [stop](#Hub+stop).
+
+**Kind**: global constant  
+<a name="SAFE_DOCUMENT_ID"></a>
+
+## SAFE\_DOCUMENT\_ID
+Document ids are content hashes or actor ids: no dots or separators.
+
+**Kind**: global constant  
+<a name="DOCUMENT_LISTING_REASONS"></a>
+
+## DOCUMENT\_LISTING\_REASONS
+Chain-state refreshes after which the exchange listings are brought in step with the catalog.
+
+**Kind**: global constant  
+<a name="DOCUMENT_EXCHANGE_CLAIMS_PATH"></a>
+
+## DOCUMENT\_EXCHANGE\_CLAIMS\_PATH
+Seller claims of document-exchange HTLCs, by exchange id (keeps each claim's secret).
+
+**Kind**: global constant  
+<a name="DOCUMENT_EXCHANGES_PATH"></a>
+
+## DOCUMENT\_EXCHANGES\_PATH
+Unfinished document exchanges (`Peer#exportDocumentExchanges`; sensitive).
+
+**Kind**: global constant  
+<a name="DOCUMENT_EXCHANGE_REFUND_BLOCKS"></a>
+
+## DOCUMENT\_EXCHANGE\_REFUND\_BLOCKS
+Blocks past the tip this Hub quotes as an exchange HTLC's refund height.
+
+**Kind**: global constant  
+<a name="DOCUMENT_EXCHANGE_CLAIM_KEEP_MS"></a>
+
+## DOCUMENT\_EXCHANGE\_CLAIM\_KEEP\_MS
+Settled or abandoned claims are kept this long for the ledger, then dropped.
+
+**Kind**: global constant  
+<a name="L1_TX_BLOCK_SEARCH_MAX"></a>
+
+## L1\_TX\_BLOCK\_SEARCH\_MAX
+Most blocks walked back to find a mined payment on a node without txindex (the longest HTLC lock).
 
 **Kind**: global constant  
 <a name="INVENTORY_FILE_RELAY_TTL"></a>

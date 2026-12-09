@@ -16,6 +16,8 @@ const REDACTIONS = [
   // util.inspect form, as util.format and console.log print objects: `{ adminToken: 'abc' }`
   [/(\b(?:adminToken|token|password|passphrase|mnemonic|seed|xprv|secret|appSecret)'?\s*:\s*)(['"])(?:(?!\2)[^\\]|\\.)*\2/gi, '$1$2[redacted]$2'],
   [/([?&](?:token|adminToken|secret|password)=)[^&\s"']+/gi, '$1[redacted]'],
+  // Plain console form: `Password: abc123` (console.warn('Password:', value))
+  [/(\b(?:password|passphrase|mnemonic|secret)\s*[:=]\s*)(?!['"[])[^\s'"]+/gi, '$1[redacted]'],
   [/\b((?:FABRIC_(?:XPRV|SEED|MNEMONIC|PASSWORD|PASSPHRASE|HUB_ADMIN_TOKEN)|BITCOIN_RPC_PASSWORD)=)\S+/g, '$1[redacted]']
 ];
 

@@ -247,7 +247,6 @@ function applyBitcoinSetupToSettings (hubSettings, setup) {
     }));
   const btc = root.bitcoin;
   if (parsed.network) btc.network = parsed.network;
-  btc.listen = parsed.listen !== false;
   if (!btc.constraints || typeof btc.constraints !== 'object') btc.constraints = {};
   if (!btc.constraints.storage || typeof btc.constraints.storage !== 'object') btc.constraints.storage = {};
   btc.constraints.storage.size = parsed.prune > 0 ? parsed.prune : 0;
@@ -256,11 +255,15 @@ function applyBitcoinSetupToSettings (hubSettings, setup) {
   btc.dbcache = parsed.dbcache;
   btc.maxconnections = parsed.maxconnections;
   btc.maxuploadtarget = parsed.maxuploadtarget;
-  btc.bitcoinExtraParams = mergeBitcoinExtraParams(
+  const listen = parsed.listen !== false;
+  btc.listen = listen;
+  const merged = mergeBitcoinExtraParams(
     parsed.network,
     buildBitcoinExtraParams(parsed),
     Array.isArray(btc.bitcoinExtraParams) ? btc.bitcoinExtraParams : []
   );
+  // Core exits immediately on `-bind`/`-whitebind` together with `-listen=0`.
+  btc.bitcoinExtraParams = listen ? merged : omitInboundBindParams(merged);
   return btc;
 }
 
@@ -357,6 +360,233 @@ function buildBitcoinExtraParams (parsed) {
   return extra;
 }
 
+/** Core's own text when `-bind` is combined with `-listen=0`. */
+const BITCOIN_LISTEN_BIND_ERROR = 'Cannot set -bind or -whitebind together with -listen=0';
+
+function listenIsOn (value) {
+  if (value === true || value === 1) return true;
+  if (typeof value === 'string') {
+    const s = value.trim().toLowerCase();
+    return s === 'true' || s === '1' || s === 'yes' || s === 'on';
+  }
+  return false;
+}
+
+function bitcoinArgKey (flag) {
+  return String(flag == null ? '' : flag).trim().split('=')[0].toLowerCase();
+}
+
+function isInboundBindKey (key) {
+  return key === '-bind' || key === '-whitebind';
+}
+
+/**
+ * Visit each `-bind` / `-whitebind` in a bitcoind argv.
+ * A flag without `=` consumes the following value when that value is not itself a flag.
+ * @param {string[]} params
+ * @param {function(string, string, number, number|null)} visit
+ */
+function eachInboundBind (params, visit) {
+  const src = Array.isArray(params) ? params : [];
+  for (let i = 0; i < src.length; i++) {
+    const flag = String(src[i] == null ? '' : src[i]).trim();
+    if (!isInboundBindKey(bitcoinArgKey(flag))) continue;
+    let value = '';
+    let valueIndex = null;
+    if (flag.includes('=')) {
+      value = flag.slice(flag.indexOf('=') + 1);
+    } else if (i + 1 < src.length && !String(src[i + 1] == null ? '' : src[i + 1]).trim().startsWith('-')) {
+      value = String(src[i + 1]).trim();
+      valueIndex = i + 1;
+      i += 1;
+    }
+    visit(flag, value, i - (valueIndex == null ? 0 : 1), valueIndex);
+  }
+}
+
+/**
+ * Drop `-bind` and `-whitebind`. Listening off is `-listen=0` in Core, which refuses those flags.
+ * @param {string[]} params
+ * @returns {string[]}
+ */
+function omitInboundBindParams (params) {
+  const src = Array.isArray(params) ? params : [];
+  const drop = new Set();
+  eachInboundBind(src, (_flag, _value, index, valueIndex) => {
+    drop.add(index);
+    if (valueIndex != null) drop.add(valueIndex);
+  });
+  if (!drop.size) return src.slice();
+  return src.filter((_flag, index) => !drop.has(index));
+}
+
+function bindPortFromValue (value) {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  const v6 = /^\[.*\]:(\d+)$/.exec(raw);
+  if (v6) return Number(v6[1]);
+  const hostPort = /:(\d+)$/.exec(raw);
+  if (hostPort) return Number(hostPort[1]);
+  if (/^\d+$/.test(raw)) return Number(raw);
+  return null;
+}
+
+function defaultBitcoinP2pPort (network) {
+  const n = String(network || '').toLowerCase();
+  if (n === 'regtest' || n === 'playnet') return 18444;
+  if (n === 'testnet' || n === 'testnet3') return 18333;
+  if (n === 'testnet4') return 48333;
+  if (n === 'testnet5') return 18353;
+  if (n === 'signet') return 38333;
+  return 8333;
+}
+
+/**
+ * P2P port a checkout will bind: the first `-bind`/`-whitebind` port, else the network default.
+ * @param {Object} [bitcoin]
+ * @param {string} [network]
+ * @returns {number}
+ */
+function bitcoinP2pPort (bitcoin, network) {
+  const btc = bitcoin && typeof bitcoin === 'object' ? bitcoin : {};
+  let found = null;
+  eachInboundBind(btc.bitcoinExtraParams, (_flag, value) => {
+    if (found != null) return;
+    const port = bindPortFromValue(value);
+    if (Number.isInteger(port) && port > 0) found = port;
+  });
+  if (found != null) return found;
+  return defaultBitcoinP2pPort(network || btc.network);
+}
+
+/**
+ * A playnet seed accepts inbound Bitcoin P2P. `listen: true` or a `-bind`/`-whitebind`
+ * in the checkout's extras (the flag Core refuses once setup stores listen off).
+ * @param {Object} [bitcoin]
+ * @returns {boolean}
+ */
+function checkoutIsBitcoinSeed (bitcoin) {
+  const btc = bitcoin && typeof bitcoin === 'object' ? bitcoin : {};
+  if (listenIsOn(btc.listen)) return true;
+  let found = false;
+  eachInboundBind(btc.bitcoinExtraParams, () => { found = true; });
+  return found;
+}
+
+function bodySetsListen (src) {
+  if (!src || typeof src !== 'object') return false;
+  if (Object.prototype.hasOwnProperty.call(src, 'BITCOIN_LISTEN') && src.BITCOIN_LISTEN != null && src.BITCOIN_LISTEN !== '') return true;
+  if (Object.prototype.hasOwnProperty.call(src, 'bitcoinListen') && src.bitcoinListen != null && src.bitcoinListen !== '') return true;
+  return false;
+}
+
+/**
+ * What the onboarding form may see. No argv, no RPC fields.
+ * `listen` is true for a seed, false when the checkout turned listening off, and null when unset.
+ * @param {Object} [bitcoin]
+ * @returns {{ seed: boolean, listen: (boolean|null), p2pPort: number }}
+ */
+function publicBitcoinSetupHint (bitcoin) {
+  const btc = bitcoin && typeof bitcoin === 'object' ? bitcoin : {};
+  const seed = checkoutIsBitcoinSeed(btc);
+  let listen = null;
+  if (seed) listen = true;
+  else if (btc.listen === false || btc.listen === 0) listen = false;
+  else if (typeof btc.listen === 'string' && /^(0|false|no|off)$/i.test(btc.listen.trim())) listen = false;
+  else if (listenIsOn(btc.listen)) listen = true;
+  return { seed, listen, p2pPort: bitcoinP2pPort(btc, btc.network) };
+}
+
+/**
+ * Initial "accept incoming connections" checkbox.
+ * An explicit prop wins, then the checkout (a seed starts checked), then the preset.
+ * @param {Object} [opts]
+ * @param {*} [opts.bitcoinListen]
+ * @param {*} [opts.checkoutBitcoinListen]
+ * @param {*} [opts.presetListen]
+ * @returns {boolean}
+ */
+function initialBitcoinListen (opts = {}) {
+  const src = opts && typeof opts === 'object' ? opts : {};
+  if (src.bitcoinListen != null && src.bitcoinListen !== '') return !!src.bitcoinListen;
+  if (src.checkoutBitcoinListen != null && src.checkoutBitcoinListen !== '') return !!src.checkoutBitcoinListen;
+  return !!src.presetListen;
+}
+
+/**
+ * Apply setup onto a copy of the checkout's Bitcoin settings.
+ * @param {Object} [checkoutBitcoin]
+ * @param {Object} setup
+ * @returns {{ bitcoin: Object, removed: string[] }}
+ */
+function bitcoinSetupPreview (checkoutBitcoin, setup) {
+  const checkout = checkoutBitcoin && typeof checkoutBitcoin === 'object' ? checkoutBitcoin : {};
+  const before = Array.isArray(checkout.bitcoinExtraParams) ? checkout.bitcoinExtraParams.slice() : [];
+  const root = {
+    bitcoin: Object.assign({}, checkout, { bitcoinExtraParams: before.slice() })
+  };
+  const bitcoin = applyBitcoinSetupToSettings(root, setup);
+  const removed = [];
+  if (bitcoin.listen === false) {
+    const kept = new Set((bitcoin.bitcoinExtraParams || []).map((flag) => String(flag)));
+    eachInboundBind(before, (flag, value, _index, valueIndex) => {
+      if (!kept.has(flag)) removed.push(flag);
+      if (valueIndex != null && !kept.has(value)) removed.push(value);
+    });
+  }
+  return { bitcoin, removed };
+}
+
+/**
+ * Refuse an argv Core will exit on. Call this on the preview after inbound binds are dropped.
+ * @param {Object} bitcoin `listen` plus `bitcoinExtraParams`
+ */
+function assertLegalBitcoinArgv (bitcoin) {
+  const listen = bitcoin && bitcoin.listen !== false;
+  if (listen) return;
+  let illegal = false;
+  eachInboundBind(bitcoin && bitcoin.bitcoinExtraParams, () => { illegal = true; });
+  if (!illegal) return;
+  const err = new Error(BITCOIN_LISTEN_BIND_ERROR);
+  err.code = 'BITCOIN_ARGV';
+  throw err;
+}
+
+function redactBitcoinArg (flag) {
+  const s = String(flag == null ? '' : flag);
+  const eq = s.indexOf('=');
+  if (eq === -1) return s;
+  const key = s.slice(0, eq);
+  if (/password|rpcauth|cookie/i.test(key)) return `${key}=***`;
+  return s;
+}
+
+/**
+ * The listen flag Core adds, plus the merged extras setup will pass through.
+ * @param {Object} bitcoin
+ * @returns {string}
+ */
+function formatBitcoinArgv (bitcoin) {
+  const listen = bitcoin && bitcoin.listen !== false;
+  const extras = Array.isArray(bitcoin && bitcoin.bitcoinExtraParams) ? bitcoin.bitcoinExtraParams : [];
+  return [`-listen=${listen ? '1' : '0'}`].concat(extras).map(redactBitcoinArg).join(' ');
+}
+
+/**
+ * Extras the managed `Bitcoin` constructor should pass. Drops inbound binds when not listening,
+ * including when the network is not regtest. Regtest still pins `-dnsseed=0`.
+ * @param {Object} [bitcoin]
+ * @returns {string[]}
+ */
+function bitcoinExtraParamsForSpawn (bitcoin) {
+  const btc = bitcoin && typeof bitcoin === 'object' ? bitcoin : {};
+  const listen = btc.listen !== false;
+  const raw = Array.isArray(btc.bitcoinExtraParams) ? btc.bitcoinExtraParams : [];
+  const filtered = listen ? raw.slice() : omitInboundBindParams(raw);
+  if (String(btc.network || '').toLowerCase() === 'regtest') return ['-dnsseed=0'].concat(filtered);
+  return filtered;
+}
+
 function bitcoinPresetSelectOptions () {
   return Object.keys(HUB_BITCOIN_PRESETS).map((key) => ({
     key,
@@ -370,7 +600,7 @@ function bitcoinPresetSelectOptions () {
  * @param {Object} [body]
  * @returns {Object}
  */
-function buildHubSetupInitialConfig (body) {
+function buildHubSetupInitialConfig (body, checkoutBitcoin) {
   const src = body && typeof body === 'object' ? body : {};
   const bitcoinManaged = !isExplicitFalse(src.BITCOIN_MANAGED) && !isExplicitFalse(src.bitcoinManaged);
   const lightningManaged = bitcoinManaged &&
@@ -379,6 +609,11 @@ function buildHubSetupInitialConfig (body) {
   const parsed = parseBitcoinSetupFromBody(Object.assign({}, src, {
     LIGHTNING_MANAGED: lightningManaged
   }));
+  // A seed stays listening unless the body opts out. `local-dev` is not that default.
+  if (!bodySetsListen(src) && checkoutIsBitcoinSeed(checkoutBitcoin)) {
+    parsed.listen = true;
+    parsed.settingsKeys.BITCOIN_LISTEN = true;
+  }
   const httpShared = isExplicitTrue(src.HTTP_SHARED_MODE) || isExplicitTrue(src.httpSharedMode);
   const config = {
     NODE_NAME: src.NODE_NAME || src.nodeName || 'Hub',
@@ -410,17 +645,27 @@ module.exports = {
   HUB_BITCOIN_PRESETS,
   HUB_BITCOIN_SETUP_KEYS,
   HUB_SETUP_APPLY_MIN_MS,
+  BITCOIN_LISTEN_BIND_ERROR,
   applyBitcoinSetupToSettings,
   applyHubBitcoinRuntimeFromSetup,
+  assertLegalBitcoinArgv,
+  bitcoinExtraParamsForSpawn,
+  bitcoinP2pPort,
   bitcoinPresetSelectOptions,
+  bitcoinSetupPreview,
   buildHubSetupInitialConfig,
   buildBitcoinExtraParams,
+  checkoutIsBitcoinSeed,
   defaultBitcoinRpcPort,
+  formatBitcoinArgv,
   hasBitcoinKnobFields,
+  initialBitcoinListen,
   isExplicitFalse,
   isExplicitTrue,
   mergeBitcoinExtraParams,
+  omitInboundBindParams,
   parseBitcoinSetupFromBody,
   parsePruneMib,
-  presetById
+  presetById,
+  publicBitcoinSetupHint
 };
