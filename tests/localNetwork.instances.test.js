@@ -107,6 +107,44 @@ describe('local network instances', function () {
     assert.strictEqual(net.buildFragment(Object.assign({ mine: false }, opts)).beacon.enable, false);
   });
 
+  it('treats two public names with one key, or two chains, as a failed rehearsal', function () {
+    const ctx = { profile: { name: 'regtest', seed: true } };
+    const same = { name: 'hub.goon.vc', reachable: true, network: 'regtest', pubkey: '03aa', federationPubkey: '02bb', block1: 'ab'.repeat(32) };
+    const fabric = { name: 'hub.fabric.pub', reachable: true, network: 'regtest', pubkey: '03' + 'aa'.repeat(32), federationPubkey: '02' + 'bb'.repeat(32), block1: '11'.repeat(32) };
+    const goon = Object.assign({}, fabric, { name: 'hub.goon.vc', block1: '22'.repeat(32) });
+    const problems = deploy.structuralRemoteProblems(ctx, [fabric, goon]);
+    assert.ok(problems.some((p) => /share one Hub key/.test(p)), problems.join('\n'));
+    assert.ok(problems.some((p) => /share one federation key/.test(p)), problems.join('\n'));
+    assert.ok(problems.some((p) => /separate chains/.test(p)), problems.join('\n'));
+    assert.deepStrictEqual(deploy.structuralRemoteProblems(ctx, [fabric, Object.assign({}, goon, { block1: fabric.block1 })]), [
+      'hub.fabric.pub and hub.goon.vc share one Hub key',
+      'hub.fabric.pub and hub.goon.vc share one federation key'
+    ]);
+    assert.deepStrictEqual(deploy.structuralRemoteProblems(ctx, [same]), []);
+  });
+
+  it('dials the Bitcoin port a Hub advertises', function () {
+    assert.strictEqual(deploy.chooseBitcoinPeer('hub.goon.vc', [{ address: '65.21.231.166', port: 18446 }], 18444), 'hub.goon.vc:18446');
+    assert.strictEqual(deploy.chooseBitcoinPeer('hub.fabric.pub', [{ port: 18444 }, { port: 18446 }], 18444), 'hub.fabric.pub:18444');
+    assert.strictEqual(deploy.chooseBitcoinPeer('hub.fabric.pub', [], 18444), 'hub.fabric.pub:18444');
+    assert.strictEqual(deploy.chooseBitcoinPeer('hub.example', [], null), null);
+  });
+
+  it('reads a chain height from the tail of a bitcoind log', function () {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fabric-chain-tail-'));
+    const file = path.join(dir, 'debug.log');
+    try {
+      fs.writeFileSync(file, 'noise height=1\nUpdateTip: new best=aa height=59300\n');
+      assert.strictEqual(deploy.tailChainHeight(file), 59300);
+      assert.strictEqual(deploy.tailChainHeight(path.join(dir, 'missing.log')), null);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('deploy --playnet starts no stand-ins', function () {
     const ctx = deploy.context({ network: 'regtest', playnet: true, root: '/tmp/fabric-localnet-test' });
     assert.deepStrictEqual(ctx.instances.map((i) => i.name), ['seed', 'operator']);

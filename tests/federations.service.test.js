@@ -183,6 +183,23 @@ describe('FederationsService (in-memory mesh)', function () {
     await Promise.all(hubs.map((h) => h.start()));
     await assert.rejects(hubs[0].create({ threshold: 1, members: [{ pubkey: hubs[1].pubkey }] }), /at least 2/);
   });
+
+  it('refuses two Hub names that are one signing key', async function () {
+    const { hubs } = mesh(1);
+    await hubs[0].start();
+    const other = new Key({ private: crypto.randomBytes(32).toString('hex') });
+    await assert.rejects(hubs[0].create({
+      threshold: 2,
+      members: [
+        { pubkey: other.pubkey, url: 'https://hub.fabric.pub' },
+        { pubkey: other.pubkey, url: 'https://hub.goon.vc' }
+      ]
+    }), /same key as https:\/\/hub\.fabric\.pub/);
+    await assert.rejects(hubs[0].create({
+      threshold: 2,
+      members: [{ pubkey: hubs[0].pubkey, url: 'https://hub.fabric.pub' }]
+    }), /same key as this Hub/);
+  });
 });
 
 describe('named federation mailbox', function () {

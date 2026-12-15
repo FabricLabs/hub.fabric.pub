@@ -366,70 +366,97 @@ describe('Bridge WebRTC signaling metadata', function () {
     assert.deepStrictEqual(attempted, ['peer-fresh'], 'one outbound slot should remain available');
   });
 
-  it('tracks connected native data channels in peer map', function () {
-    const bridge = new Bridge({});
-    bridge.setState = () => {};
-    bridge.peerId = 'fabric-bridge-local';
-    bridge._webrtcReady = true;
-    bridge._connectingPeers.add('peer-connected');
-
-    let sent = 0;
-    const fakeDc = {
-      send: () => { sent += 1; },
-      close: () => {},
-      onopen: null,
-      onmessage: null,
-      onclose: null,
-      onerror: null
+  /** Two Bridges on one data channel, each seeing the other's SDP fingerprint. */
+  function bridgedPair (aId, bId) {
+    const crypto = require('crypto');
+    const fp = () => crypto.randomBytes(32).toString('hex').toUpperCase().match(/../g).join(':');
+    const sdp = (f) => `v=0\r\na=fingerprint:sha-256 ${f}\r\n`;
+    const fa = fp();
+    const fb = fp();
+    const { WebRTCSessionGate } = require('../functions/webrtcSessionGate');
+    const Key = require('@fabric/core/types/key');
+    const make = () => {
+      const bridge = new Bridge({});
+      bridge.setState = () => {};
+      bridge.forceUpdate = () => {};
+      bridge._webrtcReady = true;
+      // Each browser has its own session key.
+      bridge._webrtcGate = new WebRTCSessionGate({ key: new Key() });
+      return bridge;
     };
+    const a = make();
+    const b = make();
+    a.peerId = aId;
+    b.peerId = bId;
+    const sentA = [];
+    const sentB = [];
+    // Like RTCDataChannel: nothing is delivered before the far side's open event.
+    const inbox = { a: [], b: [] };
+    const opened = { a: false, b: false };
+    const drain = () => {
+      let moved = true;
+      while (moved) {
+        moved = false;
+        if (opened.a && inbox.a.length && dcA.onmessage) { dcA.onmessage({ data: inbox.a.shift() }); moved = true; }
+        if (opened.b && inbox.b.length && dcB.onmessage) { dcB.onmessage({ data: inbox.b.shift() }); moved = true; }
+      }
+    };
+    const dcA = { readyState: 'open', send: (d) => { sentA.push(d); inbox.b.push(d); drain(); }, close: () => {} };
+    const dcB = { readyState: 'open', send: (d) => { sentB.push(d); inbox.a.push(d); drain(); }, close: () => {} };
+    a._rtcPeers.set(bId, { initiator: true, pc: { close: () => {}, localDescription: { sdp: sdp(fa) }, remoteDescription: { sdp: sdp(fb) } }, dc: dcA });
+    b._rtcPeers.set(aId, { initiator: false, pc: { close: () => {}, localDescription: { sdp: sdp(fb) }, remoteDescription: { sdp: sdp(fa) } }, dc: dcB });
+    a._attachDataChannelHandlers(bId, dcA);
+    b._attachDataChannelHandlers(aId, dcB);
+    for (const [dc, side] of [[dcA, 'a'], [dcB, 'b']]) {
+      const handler = dc.onopen;
+      dc.onopen = () => { handler(); opened[side] = true; drain(); };
+    }
+    return { a, b, dcA, dcB, sentA, sentB };
+  }
 
-    bridge._rtcPeers.set('peer-connected', {
-      initiator: true,
-      pc: { close: () => {} },
-      dc: fakeDc
-    });
+  it('tracks a native data channel as connected only after the signed session handshake', function () {
+    const { a, b, dcA, dcB, sentA } = bridgedPair('fabric-bridge-local', 'peer-connected');
+    a._connectingPeers.add('peer-connected');
+    dcA.onopen();
+    const handshaking = a.webrtcPeers.get('peer-connected');
+    assert.strictEqual(handshaking.status, 'handshaking', 'an open channel is not a peer yet');
+    assert.strictEqual(a._connectingPeers.has('peer-connected'), true);
+    dcB.onopen();
 
-    bridge._attachDataChannelHandlers('peer-connected', fakeDc);
-    fakeDc.onopen();
-
-    const tracked = bridge.webrtcPeers.get('peer-connected');
+    const tracked = a.webrtcPeers.get('peer-connected');
     assert.ok(tracked, 'peer should be tracked in webrtcPeers');
     assert.strictEqual(tracked.status, 'connected');
-    assert.strictEqual(tracked.connection, fakeDc);
-    assert.strictEqual(bridge._connectingPeers.has('peer-connected'), false, 'peer should leave connecting set on open');
-    assert.strictEqual(bridge.sendToWebRTCPeer('peer-connected', { type: 'ping' }), true);
-    assert.strictEqual(sent, 1, 'data should send over tracked data channel');
+    assert.strictEqual(tracked.connection, dcA);
+    assert.strictEqual(tracked.publicKey, b._webrtcSessionGate().id, 'known by the key that signed the handshake');
+    assert.strictEqual(b.webrtcPeers.get('fabric-bridge-local').publicKey, a._webrtcSessionGate().id);
+    assert.strictEqual(a._connectingPeers.has('peer-connected'), false, 'peer should leave connecting set once established');
+    const before = sentA.length;
+    assert.strictEqual(a.sendToWebRTCPeer('peer-connected', { type: 'ping' }), true);
+    assert.strictEqual(sentA.length, before + 1, 'data should send over tracked data channel');
+  });
+
+  it('drops a channel whose handshake was made for another connection', function () {
+    const { a, dcA } = bridgedPair('fabric-bridge-local', 'peer-bad');
+    const other = bridgedPair('x', 'y');
+    dcA.onopen();
+    // An offer signed for a different connection (another DTLS pair) is refused.
+    other.dcA.send = () => {};
+    const offer = other.a._webrtcSessionGate().open('z', other.a._rtcPeers.get('y').pc);
+    dcA.onmessage({ data: offer });
+    assert.strictEqual(a.webrtcPeers.has('peer-bad'), false);
+    assert.strictEqual(a._rtcPeers.has('peer-bad'), false);
   });
 
   it('removes peer tracking when data channel closes', function () {
-    const bridge = new Bridge({});
-    bridge.setState = () => {};
-    bridge.forceUpdate = () => {};
-    bridge.peerId = 'fabric-bridge-local';
-    bridge._webrtcReady = true;
+    const { a, dcA, dcB } = bridgedPair('fabric-bridge-local', 'peer-close');
+    dcA.onopen();
+    dcB.onopen();
+    assert.ok(a.webrtcPeers.has('peer-close'));
 
-    const fakeDc = {
-      send: () => {},
-      close: () => {},
-      onopen: null,
-      onmessage: null,
-      onclose: null,
-      onerror: null
-    };
-
-    bridge._rtcPeers.set('peer-close', {
-      initiator: false,
-      pc: { close: () => {} },
-      dc: fakeDc
-    });
-
-    bridge._attachDataChannelHandlers('peer-close', fakeDc);
-    fakeDc.onopen();
-    assert.ok(bridge.webrtcPeers.has('peer-close'));
-
-    fakeDc.onclose();
-    assert.strictEqual(bridge.webrtcPeers.has('peer-close'), false, 'peer should be removed from webrtcPeers');
-    assert.strictEqual(bridge._rtcPeers.has('peer-close'), false, 'peer should be removed from rtc session map');
+    dcA.onclose();
+    assert.strictEqual(a.webrtcPeers.has('peer-close'), false, 'peer should be removed from webrtcPeers');
+    assert.strictEqual(a._rtcPeers.has('peer-close'), false, 'peer should be removed from rtc session map');
+    assert.strictEqual(a._webrtcSessionGate().peerOn('peer-close'), null);
   });
 
   it('records WebRTC broadcast delivery metadata for submit chat', function () {

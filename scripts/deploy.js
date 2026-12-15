@@ -46,13 +46,70 @@ const net = require('./lib/localNetwork');
 /** Public Hubs `--playnet` peers with. */
 const PLAYNET_HUBS = Object.freeze(['hub.fabric.pub', 'hub.goon.vc:7779']);
 
-/** Bitcoin P2P port of a remote Hub's bitcoind (no mainnet: never addnode a public Hub there). */
+/**
+ * Bitcoin P2P port used when a remote Hub does not advertise one.
+ * No mainnet entry: never dial a public Hub's bitcoind there.
+ * Regtest playnet has also been seen on 18446; prefer `localaddresses`.
+ */
 const BITCOIN_P2P_PORTS = Object.freeze({
   regtest: 18444,
   signet: 38333,
   testnet: 18333,
   testnet5: 18353
 });
+
+/**
+ * `host:port` for a remote Hub's bitcoind. An advertised port wins over the
+ * historical default, unless the default is one of the addresses it publishes.
+ * @param {string} host
+ * @param {Array<{ port?: number }>|null|undefined} localAddresses `networkInfo.localaddresses`
+ * @param {number|null} fallbackPort
+ * @returns {string|null}
+ */
+function chooseBitcoinPeer (host, localAddresses, fallbackPort) {
+  const ports = [];
+  for (const row of localAddresses || []) {
+    const port = Number(row && row.port);
+    if (Number.isInteger(port) && port > 0 && port < 65536 && !ports.includes(port)) ports.push(port);
+  }
+  const fallback = Number(fallbackPort);
+  const haveFallback = Number.isInteger(fallback) && fallback > 0 && fallback < 65536;
+  if (!ports.length) return haveFallback ? `${host}:${fallback}` : null;
+  const port = (haveFallback && ports.includes(fallback)) ? fallback : ports[0];
+  return `${host}:${port}`;
+}
+
+/**
+ * Last `height=` in a bitcoind debug log, or null when the log isn't there.
+ * Reads the tail only.
+ * @param {string} file
+ * @returns {number|null}
+ */
+function tailChainHeight (file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size;
+    const len = Math.min(size, 256 * 1024);
+    const buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, Math.max(0, size - len));
+    const matches = buf.toString('utf8').match(/height=(\d+)/g);
+    if (!matches || !matches.length) return null;
+    return Number(matches[matches.length - 1].slice('height='.length));
+  } catch (_) {
+    return null;
+  } finally {
+    if (fd != null) {
+      try { fs.closeSync(fd); } catch (_) {}
+    }
+  }
+}
+
+/** Chain directory under a Hub datadir. */
+function chainLog (dir, network) {
+  const folder = network === 'mainnet' ? '' : (network === 'testnet' ? 'testnet3' : network);
+  return path.join(dir, 'bitcoin-datadir', folder, 'debug.log');
+}
 
 /**
  * @param {string} spec `host`, `host:fabricPort`, or `https://host`
@@ -211,6 +268,7 @@ async function remoteHealth (remote) {
     const claim = body.claim || (body.attestation && body.attestation.claim) || {};
     h.reachable = att.status === 200;
     h.pubkey = issuer.publicKeyHex || null;
+    h.federationPubkey = claim.federationPubkey || null;
     h.fabricPeerId = claim.fabricPeerId || null;
     h.p2pConnections = claim.p2p && claim.p2p.connections != null ? claim.p2p.connections : null;
     try {
@@ -475,11 +533,53 @@ async function printPlaynet (ctx, health, remotes) {
 }
 
 /**
+ * Problems that will not clear by waiting: one key wearing two names, or
+ * public Hubs that are not on this network's chain. A deposit in that state
+ * is not a federation.
+ * @param {{ profile: { name: string } }} ctx
+ * @param {Array<object>} remotes
+ * @returns {string[]}
+ */
+function structuralRemoteProblems (ctx, remotes = []) {
+  const problems = [];
+  const shared = (field, label) => {
+    const by = new Map();
+    for (const r of remotes) {
+      const key = r && r[field];
+      if (!key) continue;
+      const id = String(key).replace(/^0[23]/, '').toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(id)) continue;
+      by.set(id, (by.get(id) || []).concat(r.name));
+    }
+    for (const names of by.values()) {
+      if (names.length > 1) problems.push(`${names.join(' and ')} share one ${label}`);
+    }
+  };
+  shared('pubkey', 'Hub key');
+  shared('federationPubkey', 'federation key');
+  for (const r of remotes) {
+    if (r && r.reachable && r.network && r.network !== ctx.profile.name) {
+      problems.push(`${r.name} runs ${r.network}, not ${ctx.profile.name}`);
+    }
+  }
+  const chains = new Map();
+  for (const r of remotes) {
+    if (r && r.block1) chains.set(r.block1, (chains.get(r.block1) || []).concat(r.name));
+  }
+  if (chains.size > 1) {
+    const short = (s) => String(s).slice(0, 12);
+    problems.push(`${chains.size} separate chains (block 1 differs): ` +
+      [...chains].map(([hash, names]) => `${short(hash)} (${names.join(', ')})`).join('; '));
+  }
+  return problems;
+}
+
+/**
  * Health gates: every instance up, distinct verified keys, one chain height.
  * @returns {string[]} problems (empty = healthy)
  */
 function healthProblems (ctx, health, remotes = []) {
-  const problems = [];
+  const problems = structuralRemoteProblems(ctx, remotes);
   for (const r of remotes) {
     if (!r.reachable) problems.push(`${r.name} is unreachable${r.error ? `: ${r.error}` : ''}`);
     else if (r.attestationVerified === false) problems.push(`${r.name} attestation signature does not verify`);
@@ -509,15 +609,27 @@ async function start (ctx) {
   }
   const env = net.childEnv(ctx.profile.name);
   const seed = ctx.instances.find((i) => i.name === 'seed');
-  const resolved = await Promise.all(ctx.remotes.map(async (r) => {
-    let addresses = [];
-    try { addresses = (await dns.lookup(r.host, { all: true })).map((a) => a.address); } catch (_) {}
-    return Object.assign({}, r, { addresses });
-  }));
+  const resolved = await Promise.all(ctx.remotes.map((r) => annotateRemote(r, ctx.profile.name)));
   const remoteDials = sharedListeners(resolved).map((g) => g[0].fabric);
-  // Most work wins: joining a longer public chain reorgs this network onto it.
-  const btcPort = BITCOIN_P2P_PORTS[ctx.profile.name];
-  const remoteBitcoin = btcPort && !ctx.additive ? sharedListeners(resolved).map((g) => `${g[0].host}:${btcPort}`) : [];
+  // Most work wins. Two public chains, or a longer local chain, must not be
+  // bridged: this node would replace the shorter one.
+  const distinctChains = new Set(resolved.map((r) => r.block1).filter(Boolean));
+  let remoteBitcoin = [];
+  if (!ctx.additive && distinctChains.size <= 1) {
+    remoteBitcoin = [...new Set(resolved.map((r) => r.bitcoinPeer).filter(Boolean))];
+  } else if (distinctChains.size > 1) {
+    console.warn('[deploy] public Hubs are not one chain; Bitcoin stays disconnected so this node does not replace the shorter chain');
+  }
+  const remoteHeights = resolved.map((r) => Number(r.height)).filter((n) => Number.isFinite(n));
+  const publicTip = remoteHeights.length ? Math.max(...remoteHeights) : null;
+  if (remoteBitcoin.length && publicTip != null) {
+    for (const instance of ctx.instances) {
+      const localTip = tailChainHeight(chainLog(instance.dir, ctx.profile.name));
+      if (localTip != null && localTip > publicTip) {
+        throw new Error(`${instance.name} is at height ${localTip}, ahead of the public chain at ${publicTip}. Connecting would replace the public chain. Reset this network before joining it.`);
+      }
+    }
+  }
   // Additive: this network keeps its own chain and miner and only adds Fabric peers.
   const ownChain = !ctx.remotes.length || ctx.additive;
   for (const instance of ctx.instances) {
@@ -577,7 +689,8 @@ async function start (ctx) {
       Promise.all(ctx.remotes.map(remoteHealth))
     ]);
     problems = healthProblems(ctx, health, remotes);
-    if (!problems.length) break;
+    const structural = new Set(structuralRemoteProblems(ctx, remotes));
+    if (!problems.filter((p) => !structural.has(p)).length) break;
     await redialRemotes(ctx, health, remotes);
     await net.sleep(3000);
   }
@@ -674,11 +787,15 @@ async function status (ctx, opts) {
   if (opts.json) {
     const playnet = ctx.remotes.length ? await playnetComparison(ctx, health, remotes) : null;
     console.log(JSON.stringify({ network: ctx.profile.name, instances: health, remotes, playnet, problems }, null, 2));
+    if (problems.length) process.exitCode = 1;
     return;
   }
   printHealth(ctx, health);
   if (ctx.remotes.length) await printPlaynet(ctx, health, remotes);
-  if (problems.length) console.log(`Problems:\n  - ${problems.join('\n  - ')}`);
+  if (problems.length) {
+    console.log(`Problems:\n  - ${problems.join('\n  - ')}`);
+    process.exitCode = 1;
+  }
 }
 
 async function main () {
@@ -710,4 +827,53 @@ if (require.main === module) {
   });
 }
 
-module.exports = { PLAYNET_HUBS, parseArgs, parseRemote, peerHost, sharedListeners, connectedTo, context, healthProblems, bitcoinCli, start, stop, reset };
+module.exports = {
+  PLAYNET_HUBS,
+  parseArgs,
+  parseRemote,
+  peerHost,
+  sharedListeners,
+  connectedTo,
+  context,
+  healthProblems,
+  structuralRemoteProblems,
+  chooseBitcoinPeer,
+  tailChainHeight,
+  bitcoinCli,
+  start,
+  stop,
+  reset
+};
+
+/**
+ * DNS plus the Bitcoin port and chain tip a remote Hub is actually on.
+ * @param {{ name: string, host: string, http: string, fabric: string }} remote
+ * @param {string} network
+ */
+async function annotateRemote (remote, network) {
+  const out = Object.assign({}, remote, {
+    addresses: [],
+    bitcoinPeer: null,
+    block1: null,
+    height: null,
+    network: null
+  });
+  try {
+    out.addresses = (await dns.lookup(remote.host, { all: true })).map((a) => a.address);
+  } catch (_) {}
+  const fallback = BITCOIN_P2P_PORTS[network] || null;
+  try {
+    const btc = (await fetchJson(`${remote.http}/services/bitcoin`)).body || {};
+    out.network = btc.network || null;
+    out.height = btc.height != null ? btc.height : (btc.blockchain && btc.blockchain.blocks);
+    out.bitcoinPeer = chooseBitcoinPeer(remote.host, btc.networkInfo && btc.networkInfo.localaddresses, fallback);
+    const b1 = await fetchJson(`${remote.http}/services/bitcoin`, {
+      method: 'POST',
+      body: { jsonrpc: '2.0', id: 1, method: 'getblockhash', params: [1] }
+    });
+    out.block1 = (b1.body && typeof b1.body.result === 'string') ? b1.body.result : null;
+  } catch (_) {
+    out.bitcoinPeer = fallback ? `${remote.host}:${fallback}` : null;
+  }
+  return out;
+}

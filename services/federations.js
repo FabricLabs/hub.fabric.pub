@@ -632,6 +632,22 @@ class FederationsService extends Service {
     if (!self) throw new Error('Hub key unavailable');
     this._checkNetwork(this.settings.network);
     const members = Array.isArray(opts.members) ? opts.members : [];
+    // buildDescriptor drops a repeated key. Two Hub names that sign with one
+    // key would then look like a 2-of-3 and spend as one signer.
+    const seen = new Map();
+    const claim = (id, label) => {
+      if (!id) return;
+      if (seen.has(id)) {
+        throw new Error(`federation members must be different keys (${label} is the same key as ${seen.get(id)})`);
+      }
+      seen.set(id, label);
+    };
+    claim(Federation.validatorId(self), 'this Hub');
+    for (const m of members) {
+      const pk = (m && typeof m === 'object') ? m.pubkey : m;
+      const label = (m && typeof m === 'object' && (m.url || m.alias)) || String(pk || '').slice(0, 16);
+      claim(Federation.validatorId(pk), label);
+    }
     const descriptor = Federation.buildDescriptor({
       validators: [self, ...members.map((m) => (m && typeof m === 'object') ? m.pubkey : m)],
       threshold: opts.threshold,

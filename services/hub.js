@@ -14405,7 +14405,9 @@ class Hub extends Service {
   async _startBitcoinServiceWithTimeout () {
     if (!this.bitcoin) return { started: false, reason: 'disabled' };
 
-    const timeoutMs = Math.max(3000, Math.min(60000, Number(this.settings.bitcoin.startTimeoutMs || 10000)));
+    // A chain that is still opening (txindex, a Core upgrade, pruned mainnet)
+    // is not a failed start. Callers can wait up to ten minutes.
+    const timeoutMs = Math.max(3000, Math.min(10 * 60 * 1000, Number(this.settings.bitcoin.startTimeoutMs || 10000)));
     let settled = false;
 
     const startOnce = async () => {

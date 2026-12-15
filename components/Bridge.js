@@ -20,6 +20,7 @@ const {
 // Fabric Types
 const Message = require('@fabric/core/types/message');
 const Key = require('@fabric/core/types/key');
+const { WebRTCSessionGate, loadWebRTCSessionKey } = require('../functions/webrtcSessionGate');
 const SIGNING_TAGS = require('@fabric/core/types/key').TAGS;
 const { P2P_PEER_GOSSIP, P2P_PEERING_OFFER, P2P_CHAT_MESSAGE, P2P_PEER_ALIAS, P2P_FILE_SEND, MAGIC_BYTES } = require('@fabric/core/constants');
 const fabricBridgeEnvelope = require('../functions/fabricBridgeEnvelope');
@@ -583,41 +584,83 @@ class Bridge extends React.Component {
     return pc;
   }
 
+  /**
+   * The gate every data channel passes before its peer counts: the core
+   * channel-bound session handshake, signed with this browser's WebRTC
+   * session key (`functions/webrtcSessionGate`).
+   */
+  _webrtcSessionGate () {
+    if (!this._webrtcGate) {
+      // Per tab: stable across reloads, distinct between two tabs of one browser.
+      const storage = (typeof window !== 'undefined' && (window.sessionStorage || window.localStorage)) || null;
+      this._webrtcGate = new WebRTCSessionGate({ key: loadWebRTCSessionKey(storage) });
+    }
+    return this._webrtcGate;
+  }
+
+  _sendWebRTCBytes (dc, frames) {
+    for (const frame of frames || []) {
+      try {
+        dc.send(new Uint8Array(frame));
+      } catch (err) {
+        console.warn('[BRIDGE]', 'WebRTC handshake send failed:', safeIdentityErr(err));
+      }
+    }
+  }
+
   _attachDataChannelHandlers (peerId, dc) {
+    dc.binaryType = 'arraybuffer';
     dc.onopen = () => {
       if (this.settings.debug) {
-        console.debug('[BRIDGE]', 'WebRTC data channel open to', peerId);
+        console.debug('[BRIDGE]', 'WebRTC data channel open to', peerId, '(session handshake)');
       }
       const entry = this._rtcPeers.get(peerId);
       if (entry) entry.dc = dc;
+      let offer = null;
+      try {
+        offer = this._webrtcSessionGate().open(peerId, entry && entry.pc);
+      } catch (err) {
+        console.warn('[BRIDGE]', 'WebRTC session handshake unavailable:', safeIdentityErr(err));
+      }
+      if (!offer) {
+        this.disconnectWebRTCPeer(peerId);
+        return;
+      }
       const existing = this.webrtcPeers.get(peerId) || {};
       this.webrtcPeers.set(peerId, Object.assign({}, existing, {
         id: peerId,
-        status: 'connected',
-        direction: (entry && entry.initiator) ? 'outbound' : 'inbound',
-        connectedAt: existing.connectedAt || Date.now(),
+        status: 'handshaking',
         lastSeen: Date.now(),
         connection: dc
       }));
-      this._connectingPeers.delete(peerId);
-      if (this._webrtcConnectTimers.has(peerId)) {
-        clearTimeout(this._webrtcConnectTimers.get(peerId));
-        this._webrtcConnectTimers.delete(peerId);
-      }
-      this._webrtcConnected = true;
-      this.setState({ webrtcConnected: true });
-      this._webrtcRewardPeer(peerId, 3, 'data-channel-open');
-      this._hubReportWebRTCPeerConnected(peerId, (entry && entry.initiator) ? 'outbound' : 'inbound');
-      // Gossip our peer list to the new peer so cross-cluster discovery can begin
-      setTimeout(() => this._sendWebRTCPeerGossip(peerId), 500);
-      setTimeout(() => {
-        this._sendWebRTCDocumentInventory(peerId);
-        this._requestWebRTCDocumentInventory(peerId);
-      }, 700);
+      this._sendWebRTCBytes(dc, [offer]);
     };
 
     dc.onmessage = (ev) => {
-      this.handleWebRTCPeerMessage(peerId, ev.data);
+      const gate = this._webrtcSessionGate();
+      const take = (data) => {
+        const step = gate.receive(peerId, data);
+        if (step.error) {
+          console.warn('[BRIDGE]', 'WebRTC session refused for', peerId, step.error);
+          this._webrtcPenalizePeer(peerId, 50, 'session-handshake');
+          this.disconnectWebRTCPeer(peerId);
+          return;
+        }
+        if (step.send.length) this._sendWebRTCBytes(dc, step.send);
+        if (step.established) this._onWebRTCSessionEstablished(peerId, dc, step.established);
+        if (step.pass) this.handleWebRTCPeerMessage(peerId, data);
+      };
+      const data = ev.data;
+      if (typeof Blob !== 'undefined' && data instanceof Blob) {
+        data.arrayBuffer().then(take).catch((err) => console.error('[BRIDGE]', 'WebRTC Blob read failed:', safeIdentityErr(err)));
+        return;
+      }
+      if (typeof data === 'string') {
+        // Text frames are application JSON: only from a peer that proved its key.
+        if (gate.peerOn(peerId)) this.handleWebRTCPeerMessage(peerId, data);
+        return;
+      }
+      take(data);
     };
 
     dc.onclose = () => {
@@ -630,6 +673,36 @@ class Bridge extends React.Component {
     dc.onerror = (err) => {
       console.error('[BRIDGE]', 'WebRTC data channel error for', peerId, safeIdentityErr(err));
     };
+  }
+
+  /** Both ends signed and checked the session handshake: the peer is `pubkey`. */
+  _onWebRTCSessionEstablished (peerId, dc, pubkey) {
+    const entry = this._rtcPeers.get(peerId);
+    const existing = this.webrtcPeers.get(peerId) || {};
+    this.webrtcPeers.set(peerId, Object.assign({}, existing, {
+      id: peerId,
+      publicKey: pubkey,
+      status: 'connected',
+      direction: (entry && entry.initiator) ? 'outbound' : 'inbound',
+      connectedAt: existing.connectedAt || Date.now(),
+      lastSeen: Date.now(),
+      connection: dc
+    }));
+    this._connectingPeers.delete(peerId);
+    if (this._webrtcConnectTimers.has(peerId)) {
+      clearTimeout(this._webrtcConnectTimers.get(peerId));
+      this._webrtcConnectTimers.delete(peerId);
+    }
+    this._webrtcConnected = true;
+    this.setState({ webrtcConnected: true });
+    this._webrtcRewardPeer(peerId, 3, 'data-channel-open');
+    this._hubReportWebRTCPeerConnected(peerId, (entry && entry.initiator) ? 'outbound' : 'inbound');
+    // Gossip our peer list to the new peer so cross-cluster discovery can begin
+    setTimeout(() => this._sendWebRTCPeerGossip(peerId), 500);
+    setTimeout(() => {
+      this._sendWebRTCDocumentInventory(peerId);
+      this._requestWebRTCDocumentInventory(peerId);
+    }, 700);
   }
 
   /**
@@ -3106,6 +3179,7 @@ class Bridge extends React.Component {
       }
     }
 
+    if (this._webrtcGate) this._webrtcGate.close(peerId);
     this.webrtcPeers.delete(peerId);
     this._rtcPeers.delete(peerId);
     this._rtcPendingIce.delete(peerId);
