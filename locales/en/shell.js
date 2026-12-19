@@ -3,7 +3,7 @@
 const { BRAND_MARK } = require('./brand');
 
 module.exports = {
-  brandHomeLabel: `Hub home, ${BRAND_MARK}`,
+  brandHomeLabel: `Fabric node home, ${BRAND_MARK}`,
   nav: {
     label: 'Main sections',
     home: 'Home',
@@ -19,7 +19,7 @@ module.exports = {
     activityLog: 'Activity log',
     bitcoin: 'Bitcoin',
     treasury: 'Treasury',
-    treasuryTitle: 'Deposits this Hub manages: Payjoin when Payments is on, otherwise Lightning',
+    treasuryTitle: 'Deposits this Fabric node manages: Payjoin when Payments is on, otherwise Lightning',
     payments: 'Payments',
     invoices: 'Invoices',
     lightning: 'Lightning',
@@ -36,11 +36,67 @@ module.exports = {
     distributedManifest: 'Distributed manifest (JSON)',
     federationVault: 'Federation vault (JSON)',
     openSettings: 'Open settings',
-    openSettingsTitle: 'Hub address and advanced mode'
+    openSettingsTitle: 'Fabric node address and advanced mode'
+  },
+  breadcrumbs: {
+    label: 'You are here',
+    home: 'Home',
+    sections: {
+      peers: 'Peers',
+      documents: 'Documents',
+      contracts: 'Contracts',
+      settings: 'Settings',
+      features: 'Features',
+      notifications: 'Notifications',
+      activities: 'Activity log',
+      messages: 'Messages',
+      bitcoin: 'Bitcoin',
+      payments: 'Payments',
+      invoices: 'Invoices',
+      crowdfunds: 'Crowdfunds',
+      resources: 'Bitcoin API',
+      coinjoin: 'Coinjoin',
+      sidechains: 'Statechain',
+      federations: 'Federations',
+      federation: 'Federation',
+      downloads: 'Downloads',
+      collections: 'Records',
+      admin: 'Admin'
+    },
+    segments: {
+      blocks: 'Explorer',
+      transactions: 'Transactions',
+      faucet: 'Faucet',
+      lightning: 'Lightning',
+      channels: 'Channels',
+      payments: 'Payments',
+      invoices: 'Invoices',
+      crowdfunds: 'Crowdfunds',
+      resources: 'Bitcoin API',
+      admin: 'Admin',
+      peers: 'Peers',
+      security: 'Security',
+      signing: 'Signing rules',
+      federation: 'Federation',
+      collaboration: 'Collaboration',
+      'bitcoin-wallet': 'Bitcoin wallet',
+      identity: 'Identity',
+      'beacon-federation': 'Beacon Federation',
+      messages: 'Messages'
+    },
+    contractViews: {
+      inspect: 'Inspect',
+      application: 'Application',
+      storage: 'Storage',
+      execution: 'Execution',
+      crowdfunds: 'Crowdfunds',
+      payments: 'Payments',
+      lightning: 'Payments'
+    }
   },
   notifications: {
     label: 'Notifications',
-    titleEmpty: 'Notifications: wallet, Payjoin, and Hub messages',
+    titleEmpty: 'Notifications: wallet, Payjoin, and Fabric node messages',
     titleCount: (n) => `${n} unread notification${n === 1 ? '' : 's'}. Open Notifications.`,
     badgeTitle: (n) => `${n} unread notification${n === 1 ? '' : 's'}`
   },
@@ -62,7 +118,7 @@ module.exports = {
     titleLoading: 'Loading your wallet balance…',
     titleReady: 'Hover for wallet actions: open the wallet, deposit, or withdraw.',
     mempool: (n) => `Mempool ${n}`,
-    mempoolTitle: 'Transactions waiting in this Hub’s mempool. Opens the Bitcoin dashboard.'
+    mempoolTitle: 'Transactions waiting in this Fabric node’s mempool. Opens the Bitcoin dashboard.'
   },
   identity: {
     login: 'Log in',
@@ -76,8 +132,8 @@ module.exports = {
     manage: 'Manage identity',
     manageTitle: 'Create, restore, lock, or export your Fabric keys',
     sign: 'Sign a message',
-    connection: 'Hub connection',
-    connectionTitle: 'Hub address and connection options',
+    connection: 'Fabric node connection',
+    connectionTitle: 'Fabric node address and connection options',
     lock: 'Lock identity',
     destroy: 'Remove identity',
     buttonTitleLocked: 'Unlock your identity with your password',
@@ -94,7 +150,7 @@ module.exports = {
     body: 'There is no page at',
     hubHint: 'Use the menu at the top to find your way: Home, Documents, Contracts, and More.',
     activityHint: 'The bell opens your notifications; the full activity log is under More → Activity log.',
-    clientHint: 'This site serves the Hub app without a Hub behind it. Home and Settings have your identity and local wallet.',
+    clientHint: 'This site serves the Hub app without a Fabric node behind it. Home and Settings have your identity and local wallet.',
     goHome: 'Go to Home',
     settings: 'Settings',
     treasury: 'Treasury',
@@ -102,19 +158,19 @@ module.exports = {
   },
   bootstrap: {
     loadingSession: 'Loading your session…',
-    checking: 'Checking Hub configuration…',
-    checkingDetail: 'Asking this server whether it runs a Hub. This happens before the live connection opens.',
-    timedOut: 'Could not tell whether this server runs a Hub.',
-    timedOutDetail: 'The Hub did not answer in time. Try again once it is reachable; setup is not skipped.',
+    checking: 'Checking Fabric node configuration…',
+    checkingDetail: 'Asking this server whether it runs a Fabric node. This happens before the live connection opens.',
+    timedOut: 'Could not tell whether this server runs a Fabric node.',
+    timedOutDetail: 'The Fabric node did not answer in time. Try again once it is reachable; setup is not skipped.',
     retry: 'Try again'
   },
   connection: {
-    connected: 'Connected. Waiting for the Hub to send its status…',
-    opening: 'Connecting to the Hub…',
-    reconnecting: 'Reconnecting to the Hub…'
+    connected: 'Connected. Waiting for the Fabric node to send its status…',
+    opening: 'Connecting to the Fabric node…',
+    reconnecting: 'Reconnecting to the Fabric node…'
   },
   setupGate: {
-    title: 'Hub setup',
+    title: 'Fabric node setup',
     body: 'Enter the setup secret the operator configured on the server to open first-time setup.',
     developerHint: 'Set on the server as FABRIC_HUB_SETUP_UI_SECRET.',
     label: 'Setup secret',
@@ -131,12 +187,12 @@ module.exports = {
   settingsModal: {
     title: 'Settings',
     advanced: 'Advanced mode',
-    advancedHint: 'Shows operator pages (Peers, Contracts, the More menu, and extra activity views) when this site has a live Hub. Without one they stay hidden.',
-    address: 'Hub address',
+    advancedHint: 'Shows operator pages (Peers, Contracts, the More menu, and extra activity views) when this site has a live Fabric node. Without one they stay hidden.',
+    address: 'Fabric node address',
     addressPlaceholder: 'host:port, e.g. localhost:7777, or https://host:port',
     addressHint: 'The app reconnects to this address.',
-    addressRequired: 'Enter a Hub address.',
-    addressInvalid: 'That is not a valid Hub address. Use host:port or a full https:// URL.',
+    addressRequired: 'Enter a Fabric node address.',
+    addressInvalid: 'That is not a valid Fabric node address. Use host:port or a full https:// URL.',
     cancel: 'Cancel',
     save: 'Save'
   },
@@ -176,34 +232,33 @@ module.exports = {
     addFailed: 'Could not add the validator.',
     added: 'Validator added to the federation.'
   },
-  faucetFunded: (sats) => `Added ${sats} sats to your key from this Hub’s faucet.`,
+  faucetFunded: (sats) => `Added ${sats} sats to your key from this Fabric node’s faucet.`,
   bridgeErrors: {
-    notReady: 'Not connected to the Hub yet. Try again in a moment.',
-    htlcUnavailable: 'Unlocking paid documents is not available in this browser.',
+    notReady: 'Not connected to the Fabric node yet. Try again in a moment.',
     claimUnavailable: 'Claiming is not available right now.'
   },
   footer: {
-    label: 'Hub status',
-    visitorKeyTitle: 'This Hub’s node key. Log in to use peer tools.',
-    keyTitle: 'This Hub’s node key'
+    label: 'Fabric node status',
+    visitorKeyTitle: 'This Fabric node’s key. Log in to use peer tools.',
+    keyTitle: 'This Fabric node’s key'
   },
   alerts: {
-    label: 'Hub alerts',
+    label: 'Fabric node alerts',
     previous: 'Previous alert',
     next: 'Next alert',
     dismiss: 'Dismiss alert'
   },
   visitorGate: {
     title: 'Log in with a Fabric identity',
-    body: 'This page uses your keys and this Hub’s wallet tools. Create or unlock an identity to continue.',
+    body: 'This page uses your keys and this Fabric node’s wallet tools. Create or unlock an identity to continue.',
     openIdentity: 'Log in',
     security: 'Security',
     home: 'Home'
   },
   clientNeedsHub: {
-    title: 'This page needs a Hub',
-    body: 'Peers, documents, contracts, Bitcoin, and activity come from a running Hub. This site only serves the app.',
-    hint: 'Your identity and local wallet work here. When you have a Hub, enter its address in Settings.',
+    title: 'This page needs a Fabric node',
+    body: 'Peers, documents, contracts, Bitcoin, and activity come from a running Fabric node. This site only serves the app.',
+    hint: 'Your identity and local wallet work here. When you have a Fabric node, enter its address in Settings.',
     home: 'Home',
     settings: 'Settings'
   }

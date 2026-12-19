@@ -14,14 +14,14 @@ const { findOuterByName, findOuterByOpcodeDec } = require('./fabricMessageRegist
 
 let runner = null;
 try {
-  runner = require('@fabric/core/functions/executionProgramRunner');
+  runner = require('@fabric/core/types/machine').runner;
 } catch (_) {
   runner = null;
 }
 
 function _runner () {
   if (!runner) {
-    throw new Error('@fabric/core/functions/executionProgramRunner required — npm run link:fabric');
+    throw new Error('@fabric/core/types/machine Machine.runner required — npm run link:fabric');
   }
   return runner;
 }
@@ -61,14 +61,62 @@ function resolveFabricEntry (step) {
 }
 
 /**
+ * The nesting limit core applies: `options.maxDepth` clamped to 1..64,
+ * else core's default (`@fabric/core/types/machine` `clampLimit`).
+ * @param {*} value
+ * @param {number} fallback core's `DEFAULT_MAX_DEPTH`
+ * @returns {number}
+ */
+function effectiveMaxDepth (value, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.min(64, Math.max(1, Math.floor(n)));
+}
+
+function assertPlainPush (value, depth, maxDepth) {
+  if (depth > maxDepth) throw new Error('value exceeds max nesting depth');
+  if (value === null) return;
+  const kind = typeof value;
+  if (kind === 'string' || kind === 'boolean') return;
+  if (kind === 'number') {
+    if (!Number.isFinite(value)) throw new Error('non-finite number not allowed');
+    return;
+  }
+  if (kind !== 'object') throw new Error('unsupported value type in Push');
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) assertPlainPush(value[i], depth + 1, maxDepth);
+    return;
+  }
+  if (Object.getPrototypeOf(value) !== Object.prototype) throw new Error('non-plain object in Push');
+  for (const key of Object.keys(value)) assertPlainPush(value[key], depth + 1, maxDepth);
+}
+
+/**
  * Run a sandboxed Fabric execution program on core Machine/Program.
+ *
+ * The isolate receives a structured clone, which turns a Date into a string
+ * before the worker can reject it. Refuse non-plain Push values here.
  *
  * @param {Object} program - `{ version?: number, steps: Array<{ op: string, ... }> }`
  * @param {Object} [options]
  * @returns {{ ok: boolean, stepsExecuted?: number, stack?: any[], trace?: any[], error?: string, programHash?: string, runCommitmentHex?: string, program?: object }}
  */
 function runExecutionProgram (program, options = {}) {
-  return _runner().runExecutionProgram(program, Object.assign({}, options, {
+  const core = _runner();
+  const steps = program && program.steps;
+  try {
+    if (Array.isArray(steps)) {
+      const maxDepth = effectiveMaxDepth(options && options.maxDepth, core.DEFAULT_MAX_DEPTH);
+      for (const step of steps) {
+        if (!step || core.normalizeOpName(step.op) !== 'Push') continue;
+        if (!Object.prototype.hasOwnProperty.call(step, 'value')) continue;
+        assertPlainPush(step.value, 0, maxDepth);
+      }
+    }
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+  return core.runExecutionProgram(program, Object.assign({}, options, {
     resolveFabricEntry
   }));
 }

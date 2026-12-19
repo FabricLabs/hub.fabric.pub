@@ -3,6 +3,7 @@
 const assert = require('assert');
 const crypto = require('crypto');
 const Hub = require('../services/hub');
+const hubSealedDocument = require('../functions/hubSealedDocument');
 
 /** A Hub with just what `_ensureBitcoinRawBlockDocument` touches. */
 function hubWith (bitcoinSettings = {}) {
@@ -11,7 +12,7 @@ function hubWith (bitcoinSettings = {}) {
   hub.settings = { bitcoin: Object.assign({ documentRawBlocks: true }, bitcoinSettings) };
   hub._state = { documents: {}, content: { collections: { documents: {} }, counts: {} } };
   hub.fs = {
-    readFile: (p) => (files.has(p) ? JSON.stringify(files.get(p)) : null),
+    readFile: (p) => (files.has(p) ? (typeof files.get(p) === 'string' ? files.get(p) : JSON.stringify(files.get(p))) : null),
     publish: async (p, v) => { files.set(p, v); }
   };
   hub.bitcoin = { _makeRPCRequest: async (method) => (method === 'getblockheader' ? { height: 812 } : null) };
@@ -29,7 +30,7 @@ describe('Hub raw block documents (documentRawBlocks)', function () {
   const hash = 'ab'.repeat(32);
   const id = crypto.createHash('sha256').update(raw).digest('hex');
 
-  it('stores a raw block as a published, priced document with its height', async function () {
+  it('seals a priced raw block before publishing it with its height', async function () {
     const { hub, files } = hubWith({ documentInventoryRawBlockPriceSats: 5000 });
     assert.strictEqual(await hub._ensureBitcoinRawBlockDocument({ raw: raw.toString('hex'), hash }), true);
     const row = hub._state.content.collections.documents[id];
@@ -40,7 +41,10 @@ describe('Hub raw block documents (documentRawBlocks)', function () {
     assert.strictEqual(row.bitcoinHeight, 812);
     assert.strictEqual(row.purchasePriceSats, 5000);
     const stored = files.get(`documents/${id}.json`);
-    assert.ok(Buffer.from(stored.contentBase64, 'base64').equals(raw));
+    assert.strictEqual(stored.encryption.perBlob, true);
+    assert.ok(!Buffer.from(stored.contentBase64, 'base64').equals(raw));
+    const keys = hubSealedDocument.readKeys(hub.fs, id);
+    assert.deepStrictEqual(hubSealedDocument.openSealed(stored, keys), raw);
     assert.deepStrictEqual(hub.messages.map((m) => m.type), ['PublishDocument']);
   });
 

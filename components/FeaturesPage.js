@@ -61,10 +61,6 @@ function FeaturesPage (props) {
   return (
     <fabric-hub-features className="fade-in" data-testid={publicHubVisitor ? 'hub-visitor-features' : 'hub-features'}>
       <Segment>
-        <Button as={Link} to="/" basic size="small">
-          <Icon name="arrow left" aria-hidden="true" />
-          {t.home.backHome}
-        </Button>
         <Header as="h1" id="features-page-heading" style={{ marginTop: '0.75em' }}>
           {f.title}
         </Header>
@@ -252,7 +248,7 @@ function FeaturesPage (props) {
             </Button>
           ) : null}
           {showOperatorShortcuts && uf.bitcoinLightning ? (
-            <Button as={Link} to="/services/bitcoin#fabric-bitcoin-lightning" basic icon labelPosition="left" title={f.lightningTitle}>
+            <Button as={Link} to="/services/lightning" basic icon labelPosition="left" title={f.lightningTitle}>
               <Icon name="bolt" aria-hidden="true" />
               {nav.lightning}
             </Button>

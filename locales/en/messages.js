@@ -3,7 +3,7 @@
 module.exports = {
   home: {
     title: 'Fabric messages',
-    subheader: 'Every message this Hub has written to its log, newest first. Each one links to the message before it.',
+    subheader: 'Every message this Fabric node has written to its log, newest first. Each one links to the message before it.',
     back: 'Activities',
     loading: 'Loading messages…',
     loadFailed: (reason) => `Could not load messages: ${reason}`,
@@ -28,7 +28,7 @@ module.exports = {
   record: {
     back: 'All messages',
     loading: 'Loading message…',
-    notFound: 'This Hub has no message by that id that you can see.',
+    notFound: 'This Fabric node has no message by that id that you can see.',
     loadFailed: (reason) => `Could not load this message: ${reason}`,
     seq: (n) => `Message #${n}`,
     mailbox: 'Federation mailbox',
@@ -66,7 +66,7 @@ module.exports = {
   },
   application: {
     title: 'Application contract',
-    help: 'This contract was published to the network and accepted by this Hub. Its state is sealed into the Hub statechain at the path below.',
+    help: 'This contract was published to the network and accepted by this Fabric node. Its state is sealed into the Fabric node statechain at the path below.',
     name: 'Name',
     version: 'Version',
     status: 'Status',
@@ -82,7 +82,7 @@ module.exports = {
   },
   journal: {
     title: 'Journal',
-    help: 'What happened to this contract: Hub log messages that name it, the statechain patches that sealed it, and messages queued for it. Newest first.',
+    help: 'What happened to this contract: Fabric node log messages that name it, the statechain patches that sealed it, and messages queued for it. Newest first.',
     none: 'Nothing recorded yet.',
     data: 'Data',
     hide: 'Hide',

@@ -98,7 +98,7 @@ describe('Hub sidechain strict gates', function () {
 
   it('_authorizeSidechainPatchProposal accepts only witnesses signed under the sidechain-state tag', function () {
     const Key = require('@fabric/core/types/key');
-    const sidechainState = require('@fabric/core/functions/sidechainState');
+    const sidechainState = require('@fabric/core/types/chain').sidechain;
     const key = new Key();
     const hub = makeMinimalHub();
     const proposal = { basisClock: 0, basisDigest: 'aa'.repeat(32), patches: [{ op: 'add', path: '/x', value: 1 }] };

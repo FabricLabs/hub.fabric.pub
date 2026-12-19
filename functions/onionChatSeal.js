@@ -15,9 +15,9 @@ try {
 if (core) {
   module.exports = core;
 } else {
+  const { pubkeyXOnly } = require('@fabric/core/types/key');
   const {
     SEAL_SCHEME_PARTICIPANT,
-    pubkeyXOnly,
     sealParticipantGroupChatBody,
     openParticipantGroupChatBody
   } = require('@fabric/core/functions/groupChatSeal');

@@ -74,6 +74,44 @@ describe('fabricExecutionMachine', function () {
       steps: [{ op: 'Push', value: new Date() }]
     });
     assert.strictEqual(r.ok, false);
+    assert.match(r.error, /non-plain object/);
+    for (const value of [Buffer.alloc(1), new Map(), /x/, Object.create(null)]) {
+      const bad = runExecutionProgram({ steps: [{ op: 'Push', value }] });
+      assert.strictEqual(bad.ok, false);
+    }
+    const nested = runExecutionProgram({
+      steps: [{ op: 'Push', value: { when: new Date() } }]
+    });
+    assert.strictEqual(nested.ok, false);
+    assert.match(nested.error, /non-plain object/);
+    const nestedBuf = runExecutionProgram({
+      steps: [{ op: 'Push', value: [1, Buffer.from('x')] }]
+    });
+    assert.strictEqual(nestedBuf.ok, false);
+  });
+
+  it('validates values for padded Push opcodes', function () {
+    const push = (value) => runExecutionProgram({ steps: [{ op: '  pUsH  ', value }] });
+    assert.deepStrictEqual(push({ x: 1 }).stack, [{ x: 1 }]);
+    assert.match(push(new Date()).error, /non-plain object/);
+  });
+
+  it('returns an error when an opcode cannot be converted to a string', function () {
+    const op = { toString () { throw new Error('cannot convert opcode'); } };
+    assert.deepStrictEqual(runExecutionProgram({ steps: [{ op }] }), { ok: false, error: 'cannot convert opcode' });
+  });
+
+  it('uses the configured Push nesting limit, capped at 64', function () {
+    function push (depth, options) {
+      let value = null;
+      for (let i = 0; i < depth; i++) value = [value];
+      return runExecutionProgram({ steps: [{ op: 'Push', value }] }, options);
+    }
+    assert.strictEqual(push(16).ok, true);
+    assert.match(push(17).error, /nesting depth/);
+    assert.strictEqual(push(17, { maxDepth: 17 }).ok, true);
+    assert.match(push(3, { maxDepth: 2 }).error, /nesting depth/);
+    assert.match(push(65, { maxDepth: 100 }).error, /nesting depth/);
   });
 
   it('DelegationSignRequest pushes envelope for hub wire Message', function () {

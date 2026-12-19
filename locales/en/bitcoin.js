@@ -28,7 +28,7 @@ const shared = {
   /** UI-47: explorer empty state names where blocks come from and what to check. */
   noBlocks: {
     title: 'No blocks to show yet',
-    body: 'The explorer lists blocks from this Hub’s Bitcoin Core node. The list stays empty while Bitcoin is off, while Bitcoin Core is starting or syncing, or when the Hub cannot reach it.',
+    body: 'The explorer lists blocks from this Fabric node’s Bitcoin Core node. The list stays empty while Bitcoin is off, while Bitcoin Core is starting or syncing, or when the Fabric node cannot reach it.',
     check: 'Check the Bitcoin status on the Bitcoin dashboard, then refresh this page.',
     regtest: 'On regtest, generate a block from the Bitcoin dashboard to start the chain.'
   },
@@ -40,11 +40,11 @@ const health = {
   checking: 'Checking…',
   running: (network) => (network ? `Running on ${network}` : 'Running'),
   off: 'Bitcoin is off',
-  offHint: 'This Hub is not running a Bitcoin service. Chain data, the explorer, and the Hub wallet stay empty until an operator turns Bitcoin on.',
+  offHint: 'This Fabric node is not running a Bitcoin service. Chain data, the explorer, and the Fabric node wallet stay empty until an operator turns Bitcoin on.',
   starting: 'Bitcoin Core is starting',
   startingHint: 'Chain data appears once Bitcoin Core finishes starting. Refresh in a moment.',
   unreachable: 'Bitcoin Core is not reachable',
-  unreachableHint: 'The Hub cannot reach its Bitcoin Core node, so chain data and balances may be missing or out of date. Check that Bitcoin Core is running, then refresh.',
+  unreachableHint: 'The Fabric node cannot reach its Bitcoin Core node, so chain data and balances may be missing or out of date. Check that Bitcoin Core is running, then refresh.',
   regtestHint: 'For local development, turn on managed regtest.',
   detail: (reason) => `Reported reason: ${reason}`
 };
@@ -58,9 +58,9 @@ module.exports = {
     toolbarLabel: 'Bitcoin tools',
     upstreamSettings: 'Upstream API settings',
     generateBlock: 'Generate block (regtest)',
-    generateBlockTitle: 'Regtest: mine one block. The reward goes to the Hub wallet, not your wallet. Use the faucet to move coins to your receive address, then generate another block to confirm them.',
+    generateBlockTitle: 'Regtest: mine one block. The reward goes to the Fabric node wallet, not your wallet. Use the faucet to move coins to your receive address, then generate another block to confirm them.',
     faucetButton: 'Faucet (regtest)',
-    faucetTitle: 'Get regtest coins from the Hub wallet at your receive address',
+    faucetTitle: 'Get regtest coins from the Fabric node wallet at your receive address',
     payments: 'Payments',
     paymentsTitle: 'Send and receive from your wallet',
     invoices: 'Invoices',
@@ -73,15 +73,24 @@ module.exports = {
     lightningTitle: 'Open the Lightning page',
     explorer: 'Explorer',
     explorerTitle: 'Open the block explorer',
+    nodeButton: 'Node',
+    nodeButtonTitle: 'Open the Bitcoin node console: chain, mempool, peers, and raw transactions',
+
+    nodeCard: {
+      title: 'Bitcoin node',
+      intro: 'Chain, mempool, network, Bitcoin Core peers, and raw transaction tools.',
+      summary: (height, peers, mempool) => `Height ${height} · ${plural(peers, 'peer')}${mempool != null ? ` · ${plural(mempool, 'mempool transaction')}` : ''}.`,
+      open: 'Open node console'
+    },
 
     summary: {
       yours: 'Your wallet',
       yoursBody: 'belongs to your Fabric identity. It signs your payments and invoices and sets the balance in the top bar. See',
       walletSettings: 'Bitcoin wallet settings',
-      hub: 'The Hub wallet',
-      hubBody: (regtest) => `belongs to this Hub’s Bitcoin Core node. It ${regtest ? 'receives regtest mining rewards and ' : ''}is used for admin sends and Payjoin. It does not hold your keys.`,
+      hub: 'The Fabric node wallet',
+      hubBody: (regtest) => `belongs to this Fabric node’s Bitcoin Core node. It ${regtest ? 'receives regtest mining rewards and ' : ''}is used for admin sends and Payjoin. It does not hold your keys.`,
       regtestLead: 'Regtest:',
-      regtestBefore: 'generating a block adds coins to the Hub wallet only. To fund your wallet, use the',
+      regtestBefore: 'generating a block adds coins to the Fabric node wallet only. To fund your wallet, use the',
       faucetLink: 'faucet',
       regtestAfter: 'or receive a payment, then generate a block to confirm it.'
     },
@@ -95,11 +104,11 @@ module.exports = {
 
     deposits: {
       title: 'Deposits under management',
-      body: 'Your keys stay in your browser wallet. The Hub manages shared flows, such as Lightning channels and Payjoin receive sessions, and may sign contract messages to settle them.',
+      body: 'Your keys stay in your browser wallet. The Fabric node manages shared flows, such as Lightning channels and Payjoin receive sessions, and may sign contract messages to settle them.',
       client: 'Your wallet (self-custody)',
       clientNote: 'Only your devices hold these keys.',
-      hub: 'Hub wallet (operator)',
-      hubNote: (regtest) => `Used by the Hub for ${regtest ? 'regtest mining, ' : ''}admin sends, and settlement.`,
+      hub: 'Fabric node wallet (operator)',
+      hubNote: (regtest) => `Used by the Fabric node for ${regtest ? 'regtest mining, ' : ''}admin sends, and settlement.`,
       shared: 'Shared sessions (managed)',
       sharedNote: 'On-chain funds of the Lightning node: confirmed, unconfirmed, and immature.',
       payjoin: 'Payjoin sessions',
@@ -107,7 +116,7 @@ module.exports = {
       payjoinAwaiting: (n) => `${n} waiting to complete.`,
       manageLightning: 'Manage Lightning channels',
       managePayjoin: 'Manage Payjoin sessions',
-      walletBoundary: 'Your wallet and the Hub wallet'
+      walletBoundary: 'Your wallet and the Fabric node wallet'
     },
 
     upstreamMissing: {
@@ -116,15 +125,15 @@ module.exports = {
     },
 
     unavailable: {
-      identityNote: 'Your wallet can still show receive addresses while the payments API is up. Check the Hub logs and',
+      identityNote: 'Your wallet can still show receive addresses while the payments API is up. Check the Fabric node logs and',
       admin: 'Admin'
     },
 
     checklist: {
       title: 'Operator deposit checklist',
-      adminToken: (regtest) => `Save the admin token from first-time setup (Settings → Admin). You need it for ${regtest ? 'regtest block tools and Hub wallet sends' : 'Hub wallet sends and other admin actions'}.`,
+      adminToken: (regtest) => `Save the admin token from first-time setup (Settings → Admin). You need it for ${regtest ? 'regtest block tools and Fabric node wallet sends' : 'Fabric node wallet sends and other admin actions'}.`,
       payjoinLead: 'Payjoin:',
-      payjoin: `the Payjoin service must report available, and Bitcoin — Payments must be on under ${FEATURE_VISIBILITY}. Then create deposit sessions below.`,
+      payjoin: `the Payjoin service must report available, and Bitcoin — Payments must be on under ${FEATURE_VISIBILITY}. Then create deposit sessions on the Payments page.`,
       payjoinDeveloper: 'Status: GET /services/payjoin (mirror /payments/payjoin). Capabilities include fabricProtocol: BIP78 receiver today, BIP77 async on the roadmap.',
       lightningLead: 'Lightning:',
       lightning: 'Service health shows Lightning once Core Lightning is set up (or a stub in development).'
@@ -134,13 +143,13 @@ module.exports = {
 
     serviceHealth: {
       title: 'Service health',
-      intro: 'Hub status, Hub wallet balance, Beacon, and Lightning.',
+      intro: 'Fabric node status, Fabric node wallet balance, Beacon, and Lightning.',
       beacon: 'Beacon:',
       beaconFederation: 'Beacon Federation',
       epochJson: 'Epoch (JSON)',
       manifestJson: 'Manifest (JSON)',
       bitcoin: 'Bitcoin:',
-      hubBalance: 'Hub wallet balance:',
+      hubBalance: 'Fabric node wallet balance:',
       hubBalanceNote: (regtest) => (regtest ? '(regtest block rewards go here)' : '(on-chain)'),
       beaconBalance: 'Beacon balance:',
       beaconEpoch: (n) => `(epoch ${n})`,
@@ -151,8 +160,7 @@ module.exports = {
     },
 
     console: {
-      title: 'Node console',
-      intro: 'From this Hub’s Bitcoin Core node.',
+      intro: 'From this Fabric node’s Bitcoin Core node.',
       chain: 'Chain',
       chainHeight: 'Chain height',
       headers: 'Headers',
@@ -163,7 +171,7 @@ module.exports = {
       medianTime: 'Median time',
       pruning: 'Pruning',
       prunedBefore: 'Pruned node: block files below height',
-      prunedAfter: 'are deleted. This Hub removes those blocks from its local document catalog only. The Beacon still tracks the chain tip, and peers can offer older blocks.',
+      prunedAfter: 'are deleted. This Fabric node removes those blocks from its local document catalog only. The Beacon still tracks the chain tip, and peers can offer older blocks.',
       mempool: 'Mempool',
       mempoolTxs: 'Transactions',
       memoryUsage: 'Memory usage',
@@ -194,7 +202,7 @@ module.exports = {
       peersTableFailed: (n) => `Bitcoin Core reports ${plural(n, 'peer connection')}, but the peer list did not load. Select Refresh peer list to try again.`,
       noPeers: 'Bitcoin Core has no peers.',
       noPeersRegtest: 'This is normal on managed regtest until an outbound peer connects. Connect to the playnet peers listed above.',
-      noPeersFaucetBefore: 'Once connected, you can get regtest coins from another Hub’s faucet, such as',
+      noPeersFaucetBefore: 'Once connected, you can get regtest coins from another Fabric node’s faucet, such as',
       noPeersFaucetLink: 'the hub.fabric.pub faucet',
       noPeersFaucetAfter: '. Paste your receive address there, then generate a block here to confirm.',
       noPeersDeveloper: 'Add peers from a terminal with npm run bitcoin:addnode.',
@@ -217,7 +225,7 @@ module.exports = {
       openTransaction: 'Open transaction',
       txidInvalid: 'Enter a transaction ID: 64 hexadecimal characters.',
       broadcastTitle: 'Broadcast a raw transaction',
-      broadcastIntro: 'Sends a signed transaction to the network through this Hub. Needs the admin token.',
+      broadcastIntro: 'Sends a signed transaction to the network through this Fabric node. Needs the admin token.',
       broadcastLabel: 'Raw transaction (hex)',
       broadcastPlaceholder: 'Paste the signed transaction hex',
       broadcast: 'Broadcast transaction',
@@ -230,22 +238,22 @@ module.exports = {
       title: 'Wallet',
       yoursLead: 'Your wallet:',
       yours: 'identity fingerprint, receive address, and balance (the same balance as the top bar).',
-      hubLead: 'Hub wallet:',
-      hub: (regtest) => `this Hub’s Bitcoin Core wallet, used for ${regtest ? 'regtest mining rewards' : 'on-chain funds'}, optional admin sends, and Payjoin.`,
+      hubLead: 'Fabric node wallet:',
+      hub: (regtest) => `this Fabric node’s Bitcoin Core wallet, used for ${regtest ? 'regtest mining rewards' : 'on-chain funds'}, optional admin sends, and Payjoin.`,
       documentsLead: 'Documents:',
       documentsBefore: 'publishing is free. Paid',
       distribute: 'distribution',
       documentsAfter: 'uses on-chain invoices tied to your identity.',
       hubRuns: (payjoin, lightning) => {
-        if (payjoin && lightning) return 'This Hub runs one Payjoin receiver and one Lightning service.';
-        if (payjoin) return 'This Hub runs one Payjoin receiver.';
-        return 'This Hub runs one Lightning service.';
+        if (payjoin && lightning) return 'This Fabric node runs one Payjoin receiver and one Lightning service.';
+        if (payjoin) return 'This Fabric node runs one Payjoin receiver.';
+        return 'This Fabric node runs one Lightning service.';
       },
       turnOnFeatures: `Turn on Bitcoin — Payments or Lightning under ${FEATURE_VISIBILITY} to use Payjoin deposits and Lightning on this page.`,
-      watchOnly: 'Watch-only: the Hub never holds your keys. Your balance is read from your public key.',
+      watchOnly: 'Watch-only: the Fabric node never holds your keys. Your balance is read from your public key.',
       walletId: 'Wallet ID:',
       fingerprint: 'Identity fingerprint:',
-      keysOnHub: 'Keys on the Hub:',
+      keysOnHub: 'Keys on the Fabric node:',
       keysYes: 'Yes (can sign)',
       keysNo: 'No. Your keys never leave your device.',
       balance: 'Your balance:',
@@ -263,8 +271,9 @@ module.exports = {
     },
 
     lookup: {
+      addressRequired: 'Enter an address.',
       title: 'Look up an address balance',
-      intro: 'Check the balance of any on-chain address. The Hub holds no keys for this. It scans unspent outputs, so it works on pruned nodes without a transaction index.',
+      intro: 'Check the balance of any on-chain address. The Fabric node holds no keys for this. It scans unspent outputs, so it works on pruned nodes without a transaction index.',
       label: (network) => (network ? `Address (${network})` : 'Address'),
       useMine: 'Use my address',
       useMineTitle: 'Use your current receive address',
@@ -273,7 +282,7 @@ module.exports = {
       ok: 'Address balance',
       balance: 'Balance:',
       network: 'Network:',
-      noData: 'The Hub returned no balance for this address.'
+      noData: 'The Fabric node returned no balance for this address.'
     },
 
     addressPlaceholder: {
@@ -290,56 +299,6 @@ module.exports = {
       after: 'page.'
     },
 
-    payjoin: {
-      title: 'Payjoin deposit',
-      sessions: (open, inProgress) => `Open deposit sessions on this Hub: ${open}${inProgress > 0 ? ` (${inProgress} in progress)` : ''}.`,
-      sessionsSee: 'See',
-      sessionsPayments: 'Payments',
-      sessionsAfter: 'for sessions and payer tools.',
-      intro: 'Creates a payment link (BIP21) that points payers at this Hub’s Payjoin receiver. It works with wallets that support Payjoin (BIP78).',
-      amount: 'Requested amount in sats (optional)',
-      amountPlaceholder: 'Any amount',
-      label: 'Label (optional)',
-      labelPlaceholder: 'Initial Hub deposit',
-      memo: 'Memo (optional)',
-      memoPlaceholder: 'Shown in the payer’s wallet',
-      create: 'Create Payjoin deposit request',
-      refresh: 'Refresh session',
-      turnOnFirst: 'Turn on Payjoin in the Wallet section to create a deposit request.',
-      failed: 'Could not create the Payjoin request',
-      session: 'Payjoin session',
-      copyLink: 'Copy payment link',
-      copyLinkTitle: 'Copy the BIP21 payment link to paste into a wallet',
-      copySession: 'Copy session ID',
-      openPayments: 'Open in Payments',
-      notifyTitle: 'Payjoin deposit session ready',
-      notifyAnyAmount: 'Any amount'
-    },
-
-    faucet: {
-      title: 'Faucet (regtest)',
-      intro: (max) => `Sends regtest coins from the Hub wallet, up to ${sats(max)} per request.`,
-      useNetwork: (network, example) => `Use a ${network} address, for example ${example}.`,
-      useMineHint: 'Select Use my receive address so the coins reach your wallet.',
-      blockNote: 'Generating a block adds coins to the Hub wallet only. The faucet is how you move them to your wallet.',
-      network: 'Network:',
-      unknownNetwork: 'Unknown',
-      hubBalance: 'Hub wallet balance:',
-      beaconBalance: (amount) => `(Beacon: ${amount})`,
-      addressLabel: (network) => (network ? `Send to address (${network})` : 'Send to address'),
-      useMine: 'Use my receive address',
-      useMineTitle: 'Fill in your current receive address',
-      amount: 'Amount (sats)',
-      submit: 'Request regtest coins',
-      needsRegtest: 'The faucet needs Bitcoin running on regtest.',
-      needsAddress: (network, example) => `Enter a ${network || 'regtest'} address, for example ${example}`,
-      submitTitle: 'Send regtest coins to this address',
-      failed: 'Faucet request failed',
-      ok: 'Coins sent',
-      sent: (amount, destination) => `Sent ${amount ? sats(amount) : 'coins'}${destination ? ` to ${destination}` : ''}.`,
-      addressRequired: 'Enter an address.'
-    },
-
     sendMoved: {
       title: 'Send a payment (on-chain)',
       body: 'Sending is on the wallet transactions page, which also has the Federation multisig vault tools.',
@@ -348,7 +307,7 @@ module.exports = {
 
     lightning: {
       title: 'Lightning node',
-      intro: 'Create, decode, and pay invoices through this Hub’s Lightning node or an external Lightning API.',
+      intro: 'Your Lightning node runs beside Bitcoin Core. Fund it on-chain, share its connection string, and open payment channels to other nodes.',
       running: 'Lightning node running',
       channels: (n) => `${plural(n, 'channel')}.`,
       share: 'Share your node',
@@ -364,7 +323,7 @@ module.exports = {
       depositAddress: 'Deposit address:',
       copyDeposit: 'Copy deposit address',
       useInFaucet: 'Use in faucet',
-      useInFaucetTitle: 'Fill this address into the faucet',
+      useInFaucetTitle: 'Copy this address and open the faucet',
       onChain: 'On-chain balance:',
       confirmed: (amount) => `${amount} confirmed`,
       plusUnconfirmed: (amount) => `+ ${amount} unconfirmed`,
@@ -391,39 +350,13 @@ module.exports = {
       createFailed: 'Could not create the channel',
       created: 'Channel created',
       hintConnect: 'Fill in Remote node with the other node’s connection string from its Share your node section. The other node must be running and reachable. Across machines, use the host’s network address, not 127.0.0.1.',
-      hintWrongKey: 'The handshake failed: the node ID does not match the node at that address. Use the other node’s connection string, not your own, and do not connect this Hub to itself.',
+      hintWrongKey: 'The handshake failed: the node ID does not match the node at that address. Use the other node’s connection string, not your own, and do not connect this Fabric node to itself.',
       hintBadFd: 'Bad file descriptor usually means Core Lightning ran out of resources. Restart the Lightning node, raise the open-file limit (ulimit -n), and check that the remote is listening (nc -zv host 9735).',
       hintFeature44: 'Unsupported feature 44: the remote node does not support channel types (BOLT 9). Upgrade the remote Lightning node (LND, Core Lightning, or Eclair) to a 2021 or later release.',
       statusLead: 'Status:',
       statusPeers: (n) => plural(n, 'peer'),
       statusIdle: (n) => `(${n} idle disconnected)`,
-      invoicesTitle: 'Invoices and payments',
-      invoicesBefore: 'This section is for Lightning (BOLT11). For on-chain payment requests saved in this browser, use',
-      invoicesLink: 'Invoices',
-      invoiceAmount: 'Invoice amount (sats)',
-      invoiceAmountPositive: 'Enter an invoice amount in sats greater than zero.',
-      invoiceMemo: 'Invoice memo (optional)',
-      invoiceMemoPlaceholder: 'Shown to the payer',
-      createInvoice: 'Create invoice',
-      invoiceInput: 'Invoice (BOLT11)',
-      decode: 'Decode invoice',
-      pay: 'Pay invoice',
-      pasteToDecode: 'Paste a Lightning invoice to decode.',
-      pasteToPay: 'Paste a Lightning invoice to pay.',
-      failed: 'Lightning request failed',
       response: 'Lightning response'
-    },
-
-    explorerSection: {
-      title: 'Explorer',
-      intro: 'Blocks and mempool transactions from this Hub’s Bitcoin Core node.',
-      recentBlocks: 'Recent blocks',
-      loadingBlocks: 'Loading blocks…',
-      mempool: (n) => `Mempool transactions (${n})`,
-      loadingMempool: 'Loading mempool transactions…',
-      txCount: (n) => plural(n, 'tx', 'txs'),
-      reward: (amount) => `reward ${amount}`,
-      volume: (amount) => `volume ${amount}`
     },
 
     utxos: {
@@ -451,7 +384,7 @@ module.exports = {
     errors: {
       recipientRequired: 'Enter a recipient address.',
       amountPositive: 'Enter an amount in sats greater than zero.',
-      adminSpend: 'Sending from the Hub wallet needs the admin token for this Hub. Add it under Settings → Admin.'
+      adminSpend: 'Sending from the Fabric node wallet needs the admin token for this Fabric node. Add it under Settings → Admin.'
     },
 
     notify: {
@@ -488,15 +421,15 @@ module.exports = {
     previous: 'Previous block',
     next: 'Next block',
     noPrevious: 'No previous block (genesis or unknown)',
-    noNext: 'No next block yet. This is the chain tip on this Hub.',
+    noNext: 'No next block yet. This is the chain tip on this Fabric node.',
     missingTitle: 'Missing block hash',
     missingBody: 'Open a block from the explorer. Block links include a 64-character block hash.',
     loading: 'Loading block…',
     invalidHash: 'Invalid block hash. A block hash is 64 hexadecimal characters.',
     loadFailed: 'Could not load the block',
     notFoundTitle: 'Block not found',
-    notFoundBody: 'This Hub’s Bitcoin Core node does not have this block, or the hash belongs to another network.',
-    confirmationsTitle: 'Confirmations on this Hub',
+    notFoundBody: 'This Fabric node’s Bitcoin Core node does not have this block, or the hash belongs to another network.',
+    confirmationsTitle: 'Confirmations on this Fabric node',
     txCountTitle: 'Number of transactions',
     sizeTitle: 'Serialized block size',
     weightTitle: 'Block weight (BIP141)',
@@ -530,7 +463,7 @@ module.exports = {
     loading: 'Loading transaction…',
     loadFailed: 'Could not load the transaction',
     notFoundTitle: 'Transaction not found',
-    notFoundBody: 'This Hub’s Bitcoin Core node has no record of this transaction. It may belong to another network, or the node may be pruned or lack a full transaction index.',
+    notFoundBody: 'This Fabric node’s Bitcoin Core node has no record of this transaction. It may belong to another network, or the node may be pruned or lack a full transaction index.',
     waitingTitle: 'Waiting for confirmation',
     waitingBody: 'This transaction is not in a block yet. While it waits in the mempool it can be replaced or dropped. When it confirms depends on miners and its fee.',
     txid: 'Transaction ID',
@@ -560,7 +493,7 @@ module.exports = {
     yourWallet: 'Your wallet:',
     breakdown: (confirmed, unconfirmed, time) => `Confirmed ${confirmed} · unconfirmed ${unconfirmed} · updated ${time}`,
     sendTitle: 'Send a payment (on-chain)',
-    sendIntro: 'The Hub wallet sends this payment. It needs the admin token for this Hub.',
+    sendIntro: 'The Fabric node wallet sends this payment. It needs the admin token for this Fabric node.',
     recipient: 'Recipient address',
     recipientPlaceholder: 'bcrt1… or m/44\'/0\'/0\'/0/0',
     amount: 'Amount (sats)',
@@ -579,8 +512,8 @@ module.exports = {
     time: 'Time',
     sentLabel: 'Sent',
     receivedLabel: 'Received',
-    liveTitle: 'Live Hub transactions',
-    liveIntro: 'Transactions the Hub sees in its payments and mempool feed. Refreshes every 10 seconds.',
+    liveTitle: 'Live Fabric node transactions',
+    liveIntro: 'Transactions the Fabric node sees in its payments and mempool feed. Refreshes every 10 seconds.',
     liveEmpty: 'No transactions to show right now.',
     fee: 'Fee',
     value: 'Value'
@@ -602,16 +535,16 @@ module.exports = {
     pathTail: (account) => `(account ${account}, SegWit). Receive addresses use 0/*; change uses 1/*.`,
     standardLead: 'Also watched:',
     standardTail: 'standard addresses of the same account, for coins received there before.',
-    walletsTitle: 'Your wallet and the Hub wallet',
+    walletsTitle: 'Your wallet and the Fabric node wallet',
     walletsYours: 'This page covers your wallet: keys in your browser that receive, send, and show the balance in the top bar.',
-    walletsHub: 'The Hub wallet belongs to this Hub’s Bitcoin Core node (regtest rewards, optional admin sends, and Payjoin receiving) and uses different keys.',
-    walletsMainnet: 'On mainnet, treat Hub admin access as privileged, and never send your funds to the Hub wallet address by mistake.',
+    walletsHub: 'The Fabric node wallet belongs to this Fabric node’s Bitcoin Core node (regtest rewards, optional admin sends, and Payjoin receiving) and uses different keys.',
+    walletsMainnet: 'On mainnet, treat Fabric node admin access as privileged, and never send your funds to the Fabric node wallet address by mistake.',
     backupLead: 'Backup and recovery:',
-    backup: 'keep your recovery phrase (and its passphrase, if you set one) safe. Hub never stores it; your encrypted backup holds the sealed key only.',
+    backup: 'keep your recovery phrase (and its passphrase, if you set one) safe. Fabric node never stores it; your encrypted backup holds the sealed key only.',
     securityLink: 'Security',
     securityAfter: 'covers your Passport sign-in and linked devices.',
     walletIdLead: 'Wallet ID',
-    walletIdNote: '(the ID the Hub uses for this account’s balance):',
+    walletIdNote: '(the ID the Fabric node uses for this account’s balance):',
     segwitXpub: (account) => `SegWit account public key (account ${account}):`,
     standardXpub: (account) => `Standard account public key (account ${account}):`,
     lockedNote: 'Unlock your identity with your password to sign. While it is locked, the balance still shows.',
@@ -628,6 +561,11 @@ module.exports = {
     documents: 'Documents',
     invoices: 'Invoices',
     payments: 'Payments'
+  },
+
+  node: {
+    title: 'Bitcoin node',
+    intro: 'The Bitcoin Core node this Fabric node runs: chain state, mempool, network, soft-fork deployments, peers, and tools to look up or broadcast transactions.'
   },
 
   lightning: {
@@ -665,7 +603,7 @@ module.exports = {
     missingBody: 'Open a channel from the Lightning page. Channel links include the channel ID.',
     loading: 'Loading channel…',
     notFoundTitle: 'Channel not found',
-    notFoundBody: 'This Hub’s Lightning node has no channel with this ID. It may have closed. If you came from a transaction, try the funding transaction ID.',
+    notFoundBody: 'This Fabric node’s Lightning node has no channel with this ID. It may have closed. If you came from a transaction, try the funding transaction ID.',
     loadFailed: 'Could not load channels',
     loadFailedFallback: 'Could not load the channel. Check that Lightning is running, then try again.',
     channelId: 'Channel ID',

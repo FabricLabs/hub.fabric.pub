@@ -15,7 +15,7 @@ const ROOT = path.resolve(__dirname, '..', '..');
 
 let loadFabricHomeEnv;
 try {
-  ({ loadFabricHomeEnv } = require('@fabric/core/functions/fabricHomeEnv'));
+  ({ loadFabricHomeEnv } = require('@fabric/core/types/environment'));
 } catch (err) {
   if (err && err.code !== 'MODULE_NOT_FOUND') throw err;
 }
@@ -139,8 +139,7 @@ function loadPeerKeySettings (opts = {}) {
 
   if (allowWallet) {
     try {
-      const { loadIdentityFromWalletFile } = require('@fabric/core/functions/fabricWalletIdentity');
-      const wallet = loadIdentityFromWalletFile({ password: process.env.FABRIC_PASSWORD });
+      const wallet = require('@fabric/core/types/key').loadIdentityFromWalletFile({ password: process.env.FABRIC_PASSWORD });
       if (wallet && wallet.xprv) return { xprv: wallet.xprv };
     } catch (_) { /* older core pin or locked wallet */ }
   }

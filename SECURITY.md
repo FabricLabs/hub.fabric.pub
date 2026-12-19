@@ -40,7 +40,7 @@ Hub admin capabilities (Beacon accept, generateblock, wallet spend, **regtest fa
 - ~~**Device-link Origin gates**~~ — device-link is gone. Pairing is `@fabric/core` delegation: signed `DELEGATION_LINK_*` frames with a commit-reveal six-digit code both screens show, confirmed in the Hub's native dialog; the loopback delegate answers only a Passport `Origin` on a direct loopback socket, and requests only from a signer holding a grant. What the Hub signs without asking is bounded by signing rules that fail closed (`functions/signerRules.js`).
 - **Payment test route** — Hub defaults `exposePaymentTestRoute` **off**; set `FABRIC_HTTP_PAYMENTS_EXPOSE_TEST_ROUTE=1` (or legacy `FABRIC_HTTP_PAYMENTS_HIDE_TEST_ROUTE=0`) when needed for local 402 checks.
 - ~~**Wallet summary cache**~~ — `fetchWalletSummaryWithCache` honors `bypassCache` / `maxCacheAgeMs` on the failure-fallback read path.
-- ~~**HTLC key reveal chat**~~ — inbound `HTLC_KEY_REVEAL` is relay-only (no `_cacheChatMessage` / WS broadcast); inventory settlements retain `documentContentKey.readContentKey` as `preimageHex`.
+- ~~**HTLC key reveal chat**~~ — `HTLC_KEY_REVEAL` is retired with the inventory-HTLC sale: priced documents sell through document exchanges, and an inbound reveal is dropped.
 - ~~**UI flag fetch**~~ — `fetchPersistedHubUiFeatureFlags` normalizes the server payload directly (no stale localStorage merge).
 - ~~**Peer alias attribution**~~ — WebRTC aliases bind to the session peer id; hub-wire AMP aliases bind to `message.author` (not local identity).
 - ~~**Admin token capability**~~ — `verifyAdminToken` requires `cap=OP_IDENTITY` and `sub=admin`.

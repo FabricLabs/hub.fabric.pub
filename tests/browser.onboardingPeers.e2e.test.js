@@ -18,6 +18,7 @@ require('../functions/patchLinkedFabricNodePath');
 
 const Sandbox = require('@fabric/http/types/sandbox');
 const { FIXTURE_XPRV } = require('@fabric/core/constants');
+const Key = require('@fabric/core/types/key');
 
 const DEFAULT_GOTO = { waitUntil: 'load', timeout: 35000 };
 
@@ -116,28 +117,15 @@ async function toggleOffCheckboxByTestId (page, tid) {
   }, tid);
 }
 
-async function mergeHubUiPeersFlag (page, on) {
-  await page.evaluate((enabled) => {
-    try {
-      const prev = window.localStorage.getItem('fabric:state');
-      const st = prev ? JSON.parse(prev) : {};
-      if (!st.ui || typeof st.ui !== 'object') st.ui = {};
-      st.ui.featureFlags = { ...(st.ui.featureFlags || {}), peers: enabled };
-      window.localStorage.setItem('fabric:state', JSON.stringify(st));
-      try {
-        window.dispatchEvent(new CustomEvent('fabricHubUiFeatureFlagsChanged', { detail: st.ui.featureFlags }));
-      } catch (_) {}
-    } catch (_) {}
-  }, !!on);
-}
-
-async function seedUnlockedFixtureIdentity (page) {
-  await page.evaluate((xp) => {
-    try {
-      window.localStorage.setItem('fabric.identity.local', JSON.stringify({ xprv: xp }));
-      if (window.sessionStorage) window.sessionStorage.removeItem('fabric.identity.unlocked');
-    } catch (_) {}
-  }, FIXTURE_XPRV);
+async function seedFixtureIdentityAndPeersFlag (page) {
+  const key = new Key({ xprv: FIXTURE_XPRV });
+  const identity = { id: key.id, pubkey: key.pubkey, linkedFromPassport: true };
+  await page.evaluate((local) => {
+    const state = JSON.parse(window.localStorage.getItem('fabric:state') || '{}');
+    state.identity = { ...state.identity, local };
+    state.ui = { ...state.ui, featureFlags: { ...(state.ui && state.ui.featureFlags), peers: true } };
+    window.localStorage.setItem('fabric:state', JSON.stringify(state));
+  }, identity);
 }
 
 async function waitForMainUIPostSetup (page, timeoutMs = 45000) {
@@ -181,11 +169,14 @@ async function waitForMainUIPostSetup (page, timeoutMs = 45000) {
     await sandbox.browser.goto(baseUrl, DEFAULT_GOTO);
 
     await sandbox.browser.waitForSelector('[data-testid="hub-onboarding-modal"]', { timeout: 30000 }).catch(() => {});
-    await sandbox.browser.waitForSelector('[data-testid="hub-onboarding-next"]', { timeout: 15000 });
-    await sandbox.browser.click('[data-testid="hub-onboarding-next"]');
-    await sandbox.browser.waitForSelector('[data-testid="hub-onboarding-next"]', { timeout: 10000 });
-    await sandbox.browser.click('[data-testid="hub-onboarding-next"]');
-    await sandbox.browser.waitForSelector('[data-testid="hub-onboarding-complete-setup"]', { timeout: 10000 });
+    // The checks step renders Next disabled (attribute or class) while its checks run.
+    const next = '[data-testid="hub-onboarding-next"]:not([disabled]):not(.disabled)';
+    for (const step of ['setup-system-checks', 'hub-onboarding-intro', 'hub-onboarding-node-name']) {
+      await sandbox.browser.waitForSelector(`[data-testid="${step}"]`, { timeout: 15000 });
+      await sandbox.browser.waitForSelector(next, { timeout: 30000 });
+      await sandbox.browser.click(next);
+    }
+    await sandbox.browser.waitForSelector('[data-testid="hub-onboarding-complete-setup"]:not([disabled]):not(.disabled)', { timeout: 10000 });
     await toggleOffCheckboxByTestId(sandbox.browser, 'hub-onboarding-bitcoin-managed');
     await toggleOffCheckboxByTestId(sandbox.browser, 'hub-onboarding-lightning-managed');
 
@@ -197,10 +188,7 @@ async function waitForMainUIPostSetup (page, timeoutMs = 45000) {
     const shell = await waitForMainUIPostSetup(sandbox.browser, 55000);
     assert.ok(shell, 'Main Hub shell did not render after onboarding');
 
-    await seedUnlockedFixtureIdentity(sandbox.browser);
-    await sandbox.browser.reload({ ...DEFAULT_GOTO });
-
-    await mergeHubUiPeersFlag(sandbox.browser, true);
+    await seedFixtureIdentityAndPeersFlag(sandbox.browser);
 
     await sandbox.browser.goto(`${baseUrl.replace(/\/$/, '')}/peers`, { ...DEFAULT_GOTO, timeout: 35000 });
 

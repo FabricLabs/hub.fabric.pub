@@ -4,6 +4,7 @@ const defaults = require('./default');
 const beaconFederationRef = require('../contracts/beaconFederation');
 const liquidFederation = require('../contracts/liquid');
 const contractResources = require('../contracts/resources');
+const { normalizeTorSettings, torSettingsFromEnv } = require('../functions/hubTor');
 
 module.exports = Object.assign({}, defaults, {
   alias: '@fabric/hub',
@@ -21,9 +22,9 @@ module.exports = Object.assign({}, defaults, {
      * Used by headless E2E when no Core is available; Payjoin sessions can still be exercised without RPC.
      */
     ...(process.env.FABRIC_BITCOIN_ENABLE === '0' || process.env.FABRIC_BITCOIN_ENABLE === 'false' ? { enable: false } : {}),
-    network: process.env.FABRIC_BITCOIN_NETWORK || 'regtest',
+    network: process.env.FABRIC_BITCOIN_NETWORK || 'mainnet',
     managed: process.env.FABRIC_BITCOIN_MANAGED ? process.env.FABRIC_BITCOIN_MANAGED !== 'false' : true,
-    rpcport: Number(process.env.FABRIC_BITCOIN_RPC_PORT || 18443),
+    rpcport: Number(process.env.FABRIC_BITCOIN_RPC_PORT || ({ mainnet: 8332, testnet: 18332, signet: 38332 }[process.env.FABRIC_BITCOIN_NETWORK || 'mainnet'] || 18443)),
     startTimeoutMs: Number(process.env.FABRIC_BITCOIN_START_TIMEOUT_MS || 60000),
     /**
      * Bitcoin service heartbeat (ms). Core default is 60s; with a large Hub wallet
@@ -162,6 +163,14 @@ module.exports = Object.assign({}, defaults, {
     interface: process.env.FABRIC_HUB_INTERFACE || process.env.INTERFACE || process.env.FABRIC_HTTP_INTERFACE || '127.0.0.1',
     port: process.env.FABRIC_HUB_PORT || process.env.PORT || 8080
   },
+  /**
+   * Tor v3 onion service (`services/tor.js`). Off unless FABRIC_TOR=1 or setup
+   * `TOR_ENABLE`. `managed` runs a private `tor` (FABRIC_TOR_BIN); `control`
+   * uses a running Tor's ControlPort (FABRIC_TOR_CONTROL_PORT, cookie or
+   * FABRIC_TOR_CONTROL_PASSWORD). FABRIC_TOR_PEER=0 keeps the Fabric Peer off
+   * the onion; FABRIC_TOR_ADVERTISE=1 shows the address on GET /services/tor.
+   */
+  tor: normalizeTorSettings(torSettingsFromEnv(process.env)),
   /** Passed to @fabric/http HTTPServer: optional WebSocket client token (see MESSAGE_TRANSPORT.md). */
   websocket: {
     requireClientToken: process.env.FABRIC_WS_REQUIRE_TOKEN === '1' || process.env.FABRIC_WS_REQUIRE_TOKEN === 'true',

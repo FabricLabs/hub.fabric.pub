@@ -2,12 +2,11 @@
 
 const payments = require('@fabric/http/middlewares/payments');
 const { sendPaymentRequired402Response } = require('../../functions/resolveFabricHttpSend402');
-const documentContentKey = require('../../functions/documentContentKey');
-const documentPaymentHash = require('../../functions/documentPaymentHash');
+const documentPaymentHash = require('@fabric/core/types/document').resolveContentHash;
 const { isPaymentsEnabled } = payments;
 
 /**
- * Prefer resolved buy/HTLC commitment over file sha256 (content digest ≠ payment hash).
+ * The direct-purchase commitment (canonical document envelope), not the file sha256.
  * @param {object} hub
  * @param {string} documentId
  * @param {object|null} docMeta
@@ -20,14 +19,7 @@ function resolveDocumentOfferContentHashHex (hub, documentId, docMeta) {
       : null;
     if (raw) {
       const parsed = JSON.parse(raw);
-      const contentKey = documentContentKey.readContentKey(hub.fs, documentId);
-      const resolved = documentPaymentHash.resolveDocumentContentHashHex({
-        documentId,
-        parsed,
-        contentKey: contentKey || undefined,
-        sealed: !!(contentKey && documentContentKey.isSealedDocument(parsed))
-      });
-      return resolved.contentHashHex;
+      return documentPaymentHash.resolveDocumentContentHashHex({ documentId, parsed }).contentHashHex;
     }
   } catch (_) { /* fall through */ }
   return documentPaymentHash.contentHashHexFromObject(docMeta);

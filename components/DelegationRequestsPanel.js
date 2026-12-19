@@ -7,6 +7,7 @@ const {
   listDelegationRequests,
   answerDelegationRequest
 } = require('../functions/hubDelegationClient');
+const PubkeyEmoji = require('./PubkeyEmoji');
 const t = require('../locales/en');
 
 const c = t.delegation.requests;
@@ -118,6 +119,7 @@ function DelegationRequestsPanel (props) {
                 {r.summary ? <div>{r.summary}</div> : null}
                 <div style={{ color: '#888', fontSize: '0.9em' }}>
                   {c.from((r.from && r.from.label) || shortKey(r.from && r.from.pubkey))}
+                  <PubkeyEmoji inline source={(r.from && r.from.pubkey) || ''} />
                   {r.expiresAt ? ` · ${c.expires(new Date(r.expiresAt).toLocaleString())}` : ''}
                 </div>
               </List.Description>

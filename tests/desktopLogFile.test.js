@@ -34,6 +34,14 @@ describe('functions/desktopLogFile', () => {
     assert.ok(out.includes("name: 'hub'"), out);
   });
 
+  it('redactLogText scrubs a password printed as console arguments', () => {
+    const util = require('util');
+    const out = redactLogText(util.format('[ADMIN]', 'Password:', 'uy122BLVYz7F/6X+lQ4yKD4+EblWKFL7g='));
+    assert.ok(!out.includes('uy122BLVYz7F'), out);
+    assert.ok(out.includes('Password: [redacted]'), out);
+    assert.strictEqual(redactLogText('password=[redacted]'), 'password=[redacted]');
+  });
+
   it('RotatingLogFile rolls over past maxBytes and keeps N files', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-log-'));
     const filePath = path.join(dir, 'fabric-hub.log');

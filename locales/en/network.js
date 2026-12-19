@@ -13,27 +13,40 @@ module.exports = {
   peerList: {
     home: 'Home',
     title: 'Peers',
-    intro: 'Peers are other Fabric nodes this Hub talks to. Each one has a Fabric Peer ID: the public key it signs every message with, so you can tell who a message really came from. Browsers can also join through this Hub and connect to each other directly.',
-    introDeveloper: 'The Fabric Peer ID is a compressed secp256k1 public key, often shown in bech32m form (id1…). Signed P2P Message frames bind to that key; TCP sessions and inventory relay use the same ID once it is confirmed on the wire (Verified ID). Browser rows show the Hub signaling ID until the peer proves its key (ID not yet verified). The Address column uses identity@host:port: the TCP listen address, or the WebRTC signaling host.',
-    loading: 'Connecting to the Hub and loading network status…',
-    selfLabel: 'This Hub',
+    summary: 'Other Fabric nodes and browsers this Fabric node talks to. Every peer is known by the key it signs its messages with.',
+    stats: {
+      label: 'Network summary',
+      status: 'This Fabric node',
+      peers: 'Peers online',
+      peersValue: (online, total) => `${online} of ${total}`,
+      mesh: 'Browser mesh',
+      meshReady: 'Ready for browsers',
+      meshNotReady: 'Starting'
+    },
+    about: {
+      heading: 'About peers'
+    },
+    intro: 'Peers are other Fabric nodes this Fabric node talks to. Each one has a Fabric Peer ID: the public key it signs every message with, so you can tell who a message really came from. Browsers can also join through this Fabric node and connect to each other directly.',
+    introDeveloper: 'The Fabric Peer ID is a compressed secp256k1 public key, often shown in bech32m form (id1…). Signed P2P Message frames bind to that key; TCP sessions and inventory relay use the same ID once it is confirmed on the wire (Verified ID). Browser rows show the Fabric node signaling ID until the peer proves its key (ID not yet verified). The Address column uses identity@host:port: the TCP listen address, or the WebRTC signaling host.',
+    loading: 'Connecting to the Fabric node and loading network status…',
+    selfLabel: 'This Fabric node',
 
     self: {
-      heading: 'This Hub',
+      heading: 'This Fabric node',
       online: 'Online',
       paused: 'Paused',
       offline: 'Offline',
       state: 'Network state:',
       stateUnknown: 'unknown',
-      pausedHint: 'The Hub is reachable, but peer-to-peer networking is paused until it starts.',
+      pausedHint: 'The Fabric node is reachable, but peer-to-peer networking is paused until it starts.',
       peerId: 'Fabric Peer ID',
-      peerIdTitle: 'The public key this Hub signs its messages with.',
+      peerIdTitle: 'The public key this Fabric node signs its messages with.',
       legacyId: 'Node ID (older format)',
-      legacyIdTitle: 'This ID can change. Update the Hub to get a stable Fabric Peer ID.',
-      legacyIdNote: 'This Hub runs an older version, so this ID can change. Update the Hub before you share it.',
+      legacyIdTitle: 'This ID can change. Update the Fabric node to get a stable Fabric Peer ID.',
+      legacyIdNote: 'This Fabric node runs an older version, so this ID can change. Update the Fabric node before you share it.',
       listen: 'Listening on',
       copyAddress: 'Copy connection address',
-      copyAddressTitle: 'Copy this Hub’s address (public key@host:port) so another Fabric node can connect to it.',
+      copyAddressTitle: 'Copy this Fabric node’s address (public key@host:port) so another Fabric node can connect to it.',
       copied: 'Connection address copied.'
     },
 
@@ -48,24 +61,24 @@ module.exports = {
       inView: 'Peers in view:',
       inViewCount: (n) => `${n} (direct and browser)`,
       relayHeading: 'Block relay',
-      relayBody: 'When this Hub sees a new Bitcoin block, it signs a short notice and sends it to its peers, who pass it on. Compare the block height and latest block with your peers to check that you are on the same chain.',
-      relayDeveloper: 'On a new tip (ZMQ hashblock) this Hub signs BitcoinBlock P2P messages; peers relay the same wire bytes and drop duplicates. Compare height and tip after addnode or long regtest chains.'
+      relayBody: 'When this Fabric node sees a new Bitcoin block, it signs a short notice and sends it to its peers, who pass it on. Compare the block height and latest block with your peers to check that you are on the same chain.',
+      relayDeveloper: 'On a new tip (ZMQ hashblock) this Fabric node signs BitcoinBlock P2P messages; peers relay the same wire bytes and drop duplicates. Compare height and tip after addnode or long regtest chains.'
     },
 
     primary: {
-      heading: 'Primary Hub',
-      body: 'Pick a long-running Hub you trust as your primary peer. It relays new Bitcoin blocks and helps rate other peers. The public Fabric Hub is the default.',
-      payjoin: 'Payjoin: this Hub supports BIP 78 deposit sessions. The full Payjoin v2 (BIP 77) directory flow is planned.',
+      heading: 'Primary Fabric node',
+      body: 'Pick a long-running Fabric node you trust as your primary peer. It relays new Bitcoin blocks and helps rate other peers. The public Fabric node at hub.fabric.pub is the default.',
+      payjoin: 'Payjoin: this Fabric node supports BIP 78 deposit sessions. The full Payjoin v2 (BIP 77) directory flow is planned.',
       payjoinLink: 'How Payjoin v2 works',
-      payjoinDeveloper: 'Deposit sessions use an absolute pj= URL where enabled. Experimental Hub-local BIP 77 mailboxes are listed under the fabricProtocol capability. The v2 directory with HPKE and OHTTP is not integrated yet.',
-      coinsHeading: 'Regtest coins from another Hub',
+      payjoinDeveloper: 'Deposit sessions use an absolute pj= URL where enabled. Experimental node-local BIP 77 mailboxes are listed under the fabricProtocol capability. The v2 directory with HPKE and OHTTP is not integrated yet.',
+      coinsHeading: 'Regtest coins from another Fabric node',
       coinsBefore: 'Peers do not move Bitcoin. On playnet, if your own',
       coinsFaucet: 'faucet',
       coinsMiddle: 'is empty, connect your Bitcoin node to the others (see',
       coinsBitcoin: 'Bitcoin',
-      coinsAfterBitcoin: '→ Network), then ask a Hub that still has funds, such as',
+      coinsAfterBitcoin: '→ Network), then ask a Fabric node that still has funds, such as',
       coinsAfter: 'Use the same receive address shown on your Faucet page.',
-      addPrimary: (address) => `Add primary Hub (${address})`,
+      addPrimary: (address) => `Add primary Fabric node (${address})`,
       addPrimaryTitle: 'Save as your primary peer and connect to it',
       addRelay: (address) => `Add relay (${address})`,
       addRelayTitle: 'Connect to the relay',
@@ -76,8 +89,8 @@ module.exports = {
     mesh: {
       heading: 'Browser peers (WebRTC)',
       registered: (n) => `${n} registered`,
-      onHub: (n) => `${n} on this Hub`,
-      onHubTitle: 'Browsers registered with this Hub. Some may also be linked to this browser.',
+      onHub: (n) => `${n} on this Fabric node`,
+      onHubTitle: 'Browsers registered with this Fabric node. Some may also be linked to this browser.',
       local: (n) => `${n} linked to this browser`,
       yourId: 'Your browser ID:',
       starting: 'Starting…',
@@ -85,14 +98,14 @@ module.exports = {
       connectedCount: (connected, max) => `${connected} of ${max}`,
       connecting: (n) => `, ${n} connecting`,
       ready: 'Ready:',
-      intro: 'Browsers connect to each other directly and use this Hub to find one another. Once a browser proves its Fabric Peer ID, it shows in the peer list under that ID.',
+      intro: 'Browsers connect to each other directly and use this Fabric node to find one another. Once a browser proves its Fabric Peer ID, it shows in the peer list under that ID.',
       republish: 'Republish offer',
-      republishTitle: 'Announce this browser to the Hub again',
+      republishTitle: 'Announce this browser to the Fabric node again',
       discover: 'Discover peers',
       discoverTitle: (n) => `Look for browsers to fill ${plural(n, 'free slot')}`,
       slotsFree: (n) => `${plural(n, 'slot')} free`,
       connectById: 'Connect by browser ID…',
-      connectByIdTitle: 'Connect to a browser using the ID it registered with this Hub',
+      connectByIdTitle: 'Connect to a browser using the ID it registered with this Fabric node',
       ping: 'Ping browsers',
       pingTitle: 'Send a test ping to every connected browser',
       disconnectAll: 'Disconnect all',
@@ -102,7 +115,7 @@ module.exports = {
 
     topology: {
       heading: 'Peer topology',
-      description: 'Solid lines are peers this Hub is connected to. Dotted lines are peers that other peers reported in about the last 20 minutes. To reach one of those directly, add it as a peer. To ask it for documents, open a connected peer and use Request documents.'
+      description: 'Solid lines are peers this Fabric node is connected to. Dotted lines are peers that other peers reported in about the last 20 minutes. To reach one of those directly, add it as a peer. To ask it for documents, open a connected peer and use Request documents.'
     },
 
     table: {
@@ -112,9 +125,22 @@ module.exports = {
       localOnly: (n) => ` · ${n} linked only to this browser`,
       refreshTitle: 'Refresh the peer list',
       add: 'Add peer',
-      emptyBefore: 'No peers yet. When it starts, the Hub connects to its default peers,',
-      emptyAnd: 'and',
-      emptyAfter: '. Use Add peer to connect to another Fabric node (port 7777). Browsers that join through this Hub also appear here.',
+      empty: {
+        heading: 'No peers yet',
+        body: (primary, relay) => `When it starts, the Fabric node connects to its default peers, ${primary} and ${relay}. Add a peer to connect to another Fabric node (port 7777). Browsers that join through this Fabric node also appear here.`
+      },
+      toolbarLabel: 'Filter peers',
+      filtersLabel: 'Show',
+      filters: {
+        all: 'All',
+        online: 'Online',
+        direct: 'Direct',
+        browser: 'Browser'
+      },
+      searchLabel: 'Search peers',
+      searchPlaceholder: 'Search by ID, address, or name',
+      noMatch: 'No peers match.',
+      clearFilters: 'Show all peers',
       columns: {
         id: 'Fabric Peer ID',
         address: 'Address',
@@ -164,14 +190,14 @@ module.exports = {
 
     connectModal: {
       title: 'Connect to a browser',
-      intro: 'Enter the ID the other browser registered with this Hub. It starts with fabric-bridge-. After it connects, its messages are listed under its Fabric Peer ID once it proves it.',
+      intro: 'Enter the ID the other browser registered with this Fabric node. It starts with fabric-bridge-. After it connects, its messages are listed under its Fabric Peer ID once it proves it.',
       label: 'Browser ID',
       submit: 'Connect'
     },
 
     footer: {
       heading: 'How peers are verified:',
-      body: 'Every Fabric message is signed with the sender’s key and carries a hash of its contents, so changes on the way are detected. A peer’s connection and documents are shown under its Fabric Peer ID once the Hub confirms it.',
+      body: 'Every Fabric message is signed with the sender’s key and carries a hash of its contents, so changes on the way are detected. A peer’s connection and documents are shown under its Fabric Peer ID once the Fabric node confirms it.',
       developer: 'Messages are secp256k1-signed envelopes; the header hash is the double SHA-256 of the body. See fabric/docs/MESSAGE_SECURITY.md in the Fabric repository.'
     }
   },
@@ -184,9 +210,9 @@ module.exports = {
       publicKey: 'Public key, not a peer',
       publicKeyTitle: 'An extended public key (BIP32), not a network connection',
       browser: 'Browser peer',
-      browserTitle: 'Registered with this Hub for browser connections. No direct connection details yet.',
+      browserTitle: 'Registered with this Fabric node for browser connections. No direct connection details yet.',
       resolving: 'Looking up this peer…',
-      resolvingTitle: 'Waiting for the Hub to send details for this peer',
+      resolvingTitle: 'Waiting for the Fabric node to send details for this peer',
       connected: 'Connected',
       disconnected: 'Not connected'
     },
@@ -207,8 +233,6 @@ module.exports = {
       relayTitle: 'If this peer only relays for someone else, enter the seller’s Fabric Peer ID so the request is passed on.',
       requestDocuments: 'Request documents',
       requestDocumentsTitle: 'Ask this peer which documents it offers',
-      requestWithHtlc: 'Request documents (HTLC)',
-      requestWithHtlcTitle: 'Ask for documents with a Bitcoin payment lock (HTLC) on priced items. Your key is the refund path.',
       contractLabel: 'Execution contract ID (optional)',
       contractTitle: 'Include an execution contract from the Contracts page in the invite.',
       invite: 'Invite',
@@ -223,16 +247,16 @@ module.exports = {
       send: 'Send invite'
     },
     contact: {
-      noToken: 'Add the Hub admin token under Settings → Admin to save contacts.',
+      noToken: 'Add the Fabric node admin token under Settings → Admin to save contacts.',
       noPeerId: 'This peer has not shared a Fabric Peer ID yet.',
-      notReady: 'Still connecting to the Hub. Try again in a moment.',
+      notReady: 'Still connecting to the Fabric node. Try again in a moment.',
       failed: 'Could not add this contact. Try again.',
       added: 'Added to your Collaboration contacts.',
       open: 'Open Collaboration'
     },
     rpc: {
-      unreadable: 'The Hub sent an unreadable reply. Check that it is running, then try again.',
-      http: (status) => `The Hub returned an error (HTTP ${status}). Try again.`
+      unreadable: 'The Fabric node sent an unreadable reply. Check that it is running, then try again.',
+      http: (status) => `The Fabric node returned an error (HTTP ${status}). Try again.`
     },
     tabs: {
       overview: 'Overview',
@@ -243,12 +267,12 @@ module.exports = {
       connection: 'Connection address',
       copy: 'Copy address',
       copyTitle: 'Copy the public key@host:port address so a Fabric node can connect',
-      signalingNote: 'Browsers reach this peer through this Hub. Fabric nodes connect directly when the peer shares a direct address.',
+      signalingNote: 'Browsers reach this peer through this Fabric node. Fabric nodes connect directly when the peer shares a direct address.',
       directNote: 'Fabric nodes can connect with this address.',
       peerId: 'Peer ID',
       publicKey: 'Public key',
       address: 'Address',
-      nickname: 'Nickname (only on this Hub)',
+      nickname: 'Nickname (only on this Fabric node)',
       alias: 'Name it shares',
       trust: 'Trust score',
       data: 'Data',
@@ -276,11 +300,11 @@ module.exports = {
     },
     waiting: {
       heading: 'No details yet',
-      bodyBefore: 'The Hub has not sent anything about this peer yet. Select Refresh, or open',
+      bodyBefore: 'The Fabric node has not sent anything about this peer yet. Select Refresh, or open',
       peersLink: 'Peers',
-      bodyAfter: 'and add its address. Details appear here when the Hub answers.',
+      bodyAfter: 'and add its address. Details appear here when the Fabric node answers.',
       slowHeading: 'Still waiting',
-      slowBody: 'Check that this browser is connected to the Hub. Add the peer from the Peers page, then open this link again.'
+      slowBody: 'Check that this browser is connected to the Fabric node. Add the peer from the Peers page, then open this link again.'
     },
     chat: {
       heading: 'Chat',
@@ -297,7 +321,7 @@ module.exports = {
       placeholderLocked: 'Unlock your identity to send messages',
       placeholderWatchOnly: 'Import your full key to send messages',
       placeholderNoIdentity: 'Log in to send messages',
-      sendTitle: (destination) => `Send to ${destination} through the Hub`
+      sendTitle: (destination) => `Send to ${destination} through the Fabric node`
     },
     documents: {
       heading: 'Documents this peer offers',
@@ -306,7 +330,7 @@ module.exports = {
       lastRequest: (when) => `Last request: ${when}`,
       viaHttp: 'sent over HTTP',
       viaWebSocket: 'sent over WebSocket',
-      accepted: 'The Hub passed the request to the peer.',
+      accepted: 'The Fabric node passed the request to the peer.',
       received: (n) => `${plural(n, 'document')} received.`,
       none: 'Nothing received yet. Wait for a reply, or check the relay target.',
       rawToggle: 'Show raw document list (JSON)',
@@ -317,33 +341,21 @@ module.exports = {
       published: 'published',
       empty: 'This peer has not shared a document list yet. While it is connected, use Request documents in the advanced panel.'
     },
-    htlc: {
-      verifiedHeading: 'Payment verified. The document is on its way.',
-      heading: 'Payment check',
-      pendingHeading: 'Payment seen. Waiting for confirmation.',
-      pending: (have, need) => `The seller sends the document once the payment has ${Number(need) || 1} confirmation${Number(need) === 1 ? '' : 's'} (${Number(have) || 0} so far). It arrives on its own; you don’t need to confirm again.`,
-      funded: 'Payment accepted. If the document does not arrive, check the connection and try again.',
-      document: 'Document',
-      transaction: 'Transaction',
-      unconfirmed: 'waiting for confirmation',
-      tag: 'Payment lock (HTLC)',
-      qrAlt: 'QR code to pay with a Bitcoin wallet',
-      copyLink: 'Copy payment link',
-      copyAddress: 'Copy address',
-      payNow: 'Pay now',
-      payNowTitle: 'Open the payment link in your Bitcoin wallet',
-      payFromHub: 'Pay from Hub wallet',
-      payFromHubTitle: 'Pay from this Hub’s Bitcoin wallet (needs the admin token)',
-      hubSent: 'The Hub wallet sent the payment. The transaction ID is filled in below; select Confirm payment when you are ready.',
-      noTxid: 'The Hub wallet did not return a transaction ID. Check its balance, then try again.',
-      hashLine: (hash, height) => `Payment hash ${hash}… · refund after block ${height}`,
-      txidLabel: 'Funding transaction ID',
-      confirm: 'Confirm payment and receive',
-      viewTx: 'View funding transaction'
+    exchange: {
+      tag: 'Sold by document exchange',
+      buy: 'Buy',
+      buyTitle: 'Ask this Fabric node’s market agent to buy it: it opens an exchange with the seller, pays the HTLC from the Fabric node wallet within its budget, and stores the document once it opens.',
+      operatorOnly: 'The Fabric node operator can buy it.',
+      wanted: 'Added to the market agent’s wants. It buys within its budget and stores the document when it opens; follow it under Market.',
+      freeTag: 'Free by document exchange',
+      get: 'Get',
+      getTitle: 'Fetch it free from this peer through a document exchange: every chunk is checked against the signed terms, nothing is paid, and the document is stored once it opens.',
+      getOperatorOnly: 'The Fabric node operator can fetch it.',
+      gotWanted: 'Fetching from this peer for free. The document is stored when it opens; follow it under Market.'
     },
     nicknameModal: {
       title: 'Set nickname',
-      label: 'Nickname (only on this Hub)',
+      label: 'Nickname (only on this Fabric node)',
       save: 'Save nickname'
     }
   },
@@ -352,15 +364,141 @@ module.exports = {
     home: 'Home',
     title: 'Contracts',
     refreshTitle: 'Reload all contract lists',
-    intro: 'Contracts are agreements this Hub keeps track of: application contracts that other nodes publish, paid storage for documents, programs anyone can run and check, Taproot crowdfunds, and Lightning channels. When Bitcoin is running, the payments behind them are checked on-chain.',
+    intro: 'Contracts are agreements this Fabric node keeps track of: application contracts that other nodes publish, paid storage for documents, programs anyone can run and check, Taproot crowdfunds, and payment channels. When Bitcoin is running, the payments behind them are checked on-chain.',
     sectionsLabel: 'Contract sections',
     sections: {
+      overview: 'Overview',
+      inspect: 'Inspect',
       application: 'Application',
       storage: 'Storage',
       execution: 'Execution',
       crowdfunds: 'Crowdfunds',
-      lightning: 'Lightning',
+      payments: 'Payments',
       beacon: 'Beacon Federation'
+    },
+    overview: {
+      heading: 'Overview',
+      open: 'Open',
+      inspect: 'Inspect',
+      recent: 'Recent contracts',
+      recentEmpty: 'No contracts on this Fabric node yet.',
+      cards: {
+        application: (n) => n == null ? 'Namespaces other nodes publish here, waiting for the operator or tracked by the Beacon.' : `${n} tracked or pending. Published by other nodes, accepted by the operator.`,
+        storage: (n) => `${n} paid storage ${n === 1 ? 'contract' : 'contracts'} for documents.`,
+        execution: (n) => `${n} ${n === 1 ? 'program' : 'programs'} anyone can run and check.`,
+        crowdfunds: (n) => `${n} Taproot ${n === 1 ? 'campaign' : 'campaigns'}.`,
+        payments: (n) => `${n} payment ${n === 1 ? 'channel' : 'channels'}: Lightning and Fabric, with their liquidity.`,
+        inspect: 'Follow any contract step by step and debug its message chain.'
+      }
+    },
+    inspector: {
+      heading: 'Inspect a contract',
+      intro: 'Pick a contract to see where it is in its lifecycle, take the next step when this Fabric node can, read its journal, and trace the Fabric messages behind it.',
+      pickerPlaceholder: 'Choose a contract or paste its ID',
+      pickerAddition: 'Inspect',
+      pickerEmpty: 'No contracts match. Paste a full contract ID.',
+      choose: 'Choose a contract above to inspect it.',
+      unnamed: 'Unnamed',
+      notFound: 'This Fabric node has no contract with that ID, or you may not see it.',
+      loadFailed: 'Could not load the contract.',
+      noRecord: 'This Fabric node keeps no record for this ID, but messages name it. See the message chain.',
+      journalHelp: 'Fabric node log messages that name this contract, newest first.',
+      complete: 'All steps done',
+      progress: (done, total) => `${done} of ${total} steps done`,
+      tabsLabel: 'Inspector views',
+      tabs: {
+        steps: 'Steps',
+        journal: 'Journal',
+        chain: 'Message chain',
+        codec: 'Decode'
+      },
+      kinds: {
+        application: 'Application',
+        storage: 'Storage',
+        execution: 'Execution',
+        document: 'Editable document',
+        unknown: 'Contract'
+      },
+      steps: {
+        application: {
+          published: { title: 'Published', description: 'Another node sent a signed CONTRACT_PUBLISH naming this namespace.' },
+          accepted: { title: 'Accepted', description: 'The operator accepts it, so the Beacon tracks its state root.' },
+          sidechain: { title: 'Sidechain provisioned', description: 'The Fabric node keeps a sidechain document for the namespace, sealed under /namespaces/<id>.' },
+          sealed: { title: 'State sealed', description: 'At least one state patch was sealed into the Fabric node statechain.' },
+          messages: { title: 'Messages flowing', description: 'Contract messages were logged or queued for the namespace.' }
+        },
+        storage: {
+          document: { title: 'Document chosen', description: 'The document to keep copies of.' },
+          paid: { title: 'Paid', description: 'A Bitcoin payment for the hosting invoice.' },
+          recorded: { title: 'Recorded', description: 'The Fabric node checked the payment and recorded the contract.' },
+          replicated: { title: 'Replicated', description: 'Every requested copy is stored.' }
+        },
+        execution: {
+          program: { title: 'Program written', description: 'A JSON program with at least one step.' },
+          registered: { title: 'Registered', description: 'Stored in the Fabric node registry (paid on-chain when Bitcoin is running).' },
+          run: { title: 'Run', description: 'The Fabric node ran it and produced a run fingerprint anyone can recompute.' },
+          anchored: { title: 'Anchored', description: 'The run fingerprint was written to Bitcoin (regtest, admin). Open the contract to anchor.' }
+        },
+        document: {
+          published: { title: 'Made editable', description: 'A DocumentContract names its editors.' },
+          revised: { title: 'Revised', description: 'Editors signed later versions.' },
+          head: { title: 'Current version', description: 'The newest version that is not a fork.' }
+        },
+        unknown: {
+          recorded: { title: 'Recorded', description: 'This Fabric node holds a record for the contract.' }
+        }
+      },
+      actions: {
+        accept: 'Accept',
+        accepted: 'Accepted. The Beacon will include it in the next checkpoint.',
+        acceptFailed: 'Could not accept the contract.',
+        run: 'Run on Fabric node',
+        ran: 'Ran on the Fabric node.',
+        runFailed: 'The Fabric node could not run the program.',
+        runCommitment: 'Run fingerprint',
+        goTo: 'Go there',
+        open: 'Open contract'
+      },
+      chain: {
+        loadFailed: 'Could not load messages for this contract.',
+        recordFailed: 'Could not load that message.',
+        count: (n) => `${n} ${n === 1 ? 'message' : 'messages'}`,
+        threads: (n) => `${n} ${n === 1 ? 'thread' : 'threads'}`,
+        depth: (n) => `depth ${n}`,
+        missing: (n) => `${n} missing ${n === 1 ? 'parent' : 'parents'}`,
+        missingTitle: 'Messages whose parent frame this Fabric node never logged for the contract',
+        missingRow: 'parent missing',
+        missingRowTitle: (parent) => `Parent ${parent} is not in this contract’s log`,
+        childrenTitle: 'Replies to this message',
+        allTypes: 'All types',
+        typeFilter: 'Filter by message type',
+        openLog: 'Message log',
+        openLogTitle: 'Open the full message log filtered to this contract',
+        none: 'No messages name this contract.',
+        columns: {
+          message: 'Message',
+          frame: 'Frame',
+          author: 'Author',
+          when: 'When'
+        },
+        recordTitle: 'Message',
+        openRecord: 'Open record',
+        ancestors: 'Chain',
+        thisMessage: 'this message',
+        children: 'Replies'
+      },
+      codec: {
+        help: 'Paste an opaque fabric: message to check its body hash and signature, or a frame / log ID to open its record.',
+        label: 'fabric: message or message ID',
+        placeholder: 'fabric:…',
+        decode: 'Decode',
+        empty: 'Paste a fabric: message or a message ID.',
+        failed: 'Could not decode that message.',
+        type: 'Type',
+        bytes: 'Bytes',
+        signedBy: (author) => `Signed by ${author}`,
+        unsigned: 'Not signed'
+      }
     },
     summary: {
       application: 'Application: see below',
@@ -372,24 +510,24 @@ module.exports = {
     },
     loading: {
       heading: 'Loading contracts…',
-      body: (lightning) => `Fetching storage contracts, programs, and crowdfunds${lightning ? ', and Lightning channels' : ''}. Each section fills in as its list arrives.`
+      body: (lightning) => `Fetching storage contracts, programs, and crowdfunds${lightning ? ', and payment channels' : ''}. Each section fills in as its list arrives.`
     },
     error: {
       heading: 'Could not load contracts',
-      fallback: 'Could not load contracts. Check that the Hub is running, then try again.',
-      unreadable: 'The Hub sent an unreadable contract list. Try again.'
+      fallback: 'Could not load contracts. Check that the Fabric node is running, then try again.',
+      unreadable: 'The Fabric node sent an unreadable contract list. Try again.'
     },
     application: {
       heading: 'Application contracts',
       infoHeading: 'Namespaces tracked by the Beacon',
-      bodyBefore: 'Other nodes can publish application contracts to this Hub. They wait here until an operator accepts them. Accepted contracts are included in the next Beacon checkpoint and can get their own sidechain. Manage co-signing and the federation vault on',
+      bodyBefore: 'Other nodes can publish application contracts to this Fabric node. They wait here until an operator accepts them. Accepted contracts are included in the next Beacon checkpoint and can get their own sidechain. Manage co-signing and the federation vault on',
       beaconLink: 'Beacon Federation',
       developer: 'Inbound CONTRACT_PUBLISH offers become pending application contracts. Accepting one adds it to the Beacon contracts.stateDigest for the next epoch and can provision a contract-namespace sidechain.'
     },
     crowdfunds: {
       heading: 'Crowdfunds',
-      infoHeading: 'Campaigns on this Hub',
-      bodyBefore: 'Crowdfunds collect Bitcoin into a Taproot vault on this Hub. They are listed here next to the other contracts. To manage a campaign, including pledges, Payjoin, payout, and refunds, open',
+      infoHeading: 'Campaigns on this Fabric node',
+      bodyBefore: 'Crowdfunds collect Bitcoin into a Taproot vault on this Fabric node. They are listed here next to the other contracts. To manage a campaign, including pledges, Payjoin, payout, and refunds, open',
       link: 'Crowdfunds',
       linkOff: 'Crowdfunds (turn on Bitcoin — Crowdfund under Settings → Admin → Feature visibility)',
       fallbackTitle: 'Campaign',
@@ -398,7 +536,7 @@ module.exports = {
       vault: 'Vault',
       vaultPending: 'Vault address pending',
       goal: (amount) => `· goal ${sats(amount)}`,
-      empty: 'No crowdfunds on this Hub yet.',
+      empty: 'No crowdfunds on this Fabric node yet.',
       emptyOpen: 'Open',
       emptyOpenAfter: 'to create one.',
       emptyOff: 'Turn on Bitcoin — Crowdfund under Settings → Admin → Feature visibility to add one.'
@@ -408,10 +546,10 @@ module.exports = {
       infoHeading: 'Paid document storage',
       body: 'A storage contract is created after someone pays to keep copies of a document on the network. The payment is checked on Bitcoin before the contract is recorded.',
       flowLabel: 'Steps:',
-      flowSteps: 'request a hosting invoice, pay it on Bitcoin, then the Hub records the storage contract.',
-      flowRpc: 'Hub methods:',
+      flowSteps: 'request a hosting invoice, pay it on Bitcoin, then the Fabric node records the storage contract.',
+      flowRpc: 'Fabric node methods:',
       flowPay: 'pay',
-      developer: 'Execution contracts use an L1 registry fee when Bitcoin is enabled; after publishing you can run them on the Hub and, on regtest, anchor the run commitment (OP_RETURN) with the admin token from the contract page.',
+      developer: 'Execution contracts use an L1 registry fee when Bitcoin is enabled; after publishing you can run them on the Fabric node and, on regtest, anchor the run commitment (OP_RETURN) with the admin token from the contract page.',
       filterLabel: 'Show:',
       filters: {
         all: 'All',
@@ -427,7 +565,7 @@ module.exports = {
       document: (id) => `Document ${id}`,
       documentFallback: 'Document storage contract',
       transaction: 'Transaction',
-      emptyAll: 'No contracts on this Hub yet.',
+      emptyAll: 'No contracts on this Fabric node yet.',
       empty: {
         all: 'No storage contracts yet.',
         new: 'No new storage contracts.',
@@ -437,10 +575,10 @@ module.exports = {
     },
     execution: {
       heading: 'Execution contracts',
-      description: 'An execution contract is a small program stored on this Hub. Anyone can run it here or in their own browser and compare the results. When Bitcoin is running, publishing costs a small on-chain fee. Without Bitcoin, for local development, publishing is free.',
-      descriptionDeveloper: 'With Bitcoin available, publishing calls CreateExecutionRegistryInvoice for an address, then CreateExecutionContract with the funding txid, over POST /services/rpc (the same surface as Run on Hub on the contract page).',
+      description: 'An execution contract is a small program stored on this Fabric node. Anyone can run it here or in their own browser and compare the results. When Bitcoin is running, publishing costs a small on-chain fee. Without Bitcoin, for local development, publishing is free.',
+      descriptionDeveloper: 'With Bitcoin available, publishing calls CreateExecutionRegistryInvoice for an address, then CreateExecutionContract with the funding txid, over POST /services/rpc (the same surface as Run on Fabric node on the contract page).',
       checksHeading: 'How runs are checked',
-      checksBody: 'Each run produces a fingerprint of every step. If your browser gets the same fingerprint as the Hub, the run is the same. On regtest you can record that fingerprint in a Bitcoin transaction. The Beacon ties the Hub’s state to Bitcoin blocks; the federation panel below shows its policy and live data.',
+      checksBody: 'Each run produces a fingerprint of every step. If your browser gets the same fingerprint as the Fabric node, the run is the same. On regtest you can record that fingerprint in a Bitcoin transaction. The Beacon ties the Fabric node’s state to Bitcoin blocks; the federation panel below shows its policy and live data.',
       checksDeveloper: 'The registry ties a programDigest to an on-chain payment. Runs produce a runCommitmentHex that anyone can recompute; regtest can anchor it with OP_RETURN. Beacon epochs record Bitcoin block hash and height, and sidechain state advances by patches and follows L1 reorgs.',
       checkingHeading: 'Checking Bitcoin…',
       checkingBody: 'Finding out whether publishing needs an on-chain payment.',
@@ -449,16 +587,16 @@ module.exports = {
       paymentsLink: 'Payments',
       paymentsOff: 'Payments, after turning on Bitcoin — Payments under Settings → Admin → Feature visibility',
       paidAfter: 'on regtest with the admin token), then paste the transaction ID and select Publish to registry.',
-      noAdmin: 'This browser does not have the admin token, so it cannot pay from the Hub wallet. Pay from another wallet, or add the admin token under Settings → Admin.',
+      noAdmin: 'This browser does not have the admin token, so it cannot pay from the Fabric node wallet. Pay from another wallet, or add the admin token under Settings → Admin.',
       noBitcoinHeading: 'No Bitcoin service',
-      noBitcoinBody: 'Bitcoin is not available on this Hub, so programs are published without a payment.',
+      noBitcoinBody: 'Bitcoin is not available on this Fabric node, so programs are published without a payment.',
       steps: {
         program: 'Program',
         programDescription: 'Edit the JSON, then request an invoice',
         pay: 'Pay',
         payDescription: 'Pay the registry address',
         publish: 'Publish',
-        publishDescription: 'Send the transaction ID to the Hub'
+        publishDescription: 'Send the transaction ID to the Fabric node'
       },
       fields: {
         name: 'Name (optional)',
@@ -470,7 +608,7 @@ module.exports = {
       },
       invoice: {
         heading: 'Registry invoice',
-        body: 'Pay at least this amount to the Hub address below, then paste the transaction ID.',
+        body: 'Pay at least this amount to the Fabric node address below, then paste the transaction ID.',
         payAtLeast: (amount) => `Pay at least ${sats(amount)} to`,
         network: (name) => `(network: ${name})`,
         copy: 'Copy address',
@@ -486,44 +624,98 @@ module.exports = {
         stillCheckingPublish: 'Still checking Bitcoin. Wait a moment, then publish.',
         badJson: 'The program is not valid JSON. Fix it, or select Reset program.',
         badFee: 'Enter a registry fee above 0 sats.',
-        invoiceHint: 'Check that the Hub is reachable and Bitcoin is running.',
-        invoiceRejected: 'The Hub could not create a registry invoice. Try again.',
-        invoiceUnexpected: 'The Hub sent an unexpected reply to the invoice request. Try again.',
+        invoiceHint: 'Check that the Fabric node is reachable and Bitcoin is running.',
+        invoiceRejected: 'The Fabric node could not create a registry invoice. Try again.',
+        invoiceUnexpected: 'The Fabric node sent an unexpected reply to the invoice request. Try again.',
         needInvoice: 'Request a registry invoice first, pay it, then enter the transaction ID.',
         needTxid: 'Enter the ID of the Bitcoin transaction that pays the registry invoice.',
-        publishHint: 'Check that this page can reach the Hub, then try again.',
-        publishRejected: 'The Hub did not publish the program.',
+        publishHint: 'Check that this page can reach the Fabric node, then try again.',
+        publishRejected: 'The Fabric node did not publish the program.',
         payBefore: 'Pay from',
         payAfter: '(regtest, needs the admin token) or another wallet, then paste the transaction ID and publish again.',
         payOff: 'Pay from another wallet, or turn on Bitcoin — Payments under Settings → Admin → Feature visibility, then paste the transaction ID and publish again.',
         digestHint: 'If you changed the program after requesting the invoice, request a new invoice so they match.',
-        published: 'Program published to the Hub registry.',
+        published: 'Program published to the Fabric node registry.',
         openIt: 'Open it',
-        toRun: 'to run it on the Hub.',
-        unexpected: 'The Hub sent an unexpected reply. Try again.'
+        toRun: 'to run it on the Fabric node.',
+        unexpected: 'The Fabric node sent an unexpected reply. Try again.'
       },
       list: {
         steps: (n) => plural(n, 'step'),
         programFallback: 'Program',
         tag: 'Execution',
         open: 'Open',
-        openTitle: 'Open to run it in your browser or on the Hub',
-        transactionTitle: 'Open the registry payment on this Hub',
-        empty: 'No execution contracts on this Hub yet. Publish one with the form above.'
+        openTitle: 'Open to run it in your browser or on the Fabric node',
+        transactionTitle: 'Open the registry payment on this Fabric node',
+        empty: 'No execution contracts on this Fabric node yet. Publish one with the form above.'
       }
     },
     lightning: {
-      heading: 'Lightning channels',
-      manage: 'Manage',
-      manageTitle: 'Open the Bitcoin and Lightning dashboard',
-      empty: 'No Lightning channels yet. Open one from the Bitcoin page.',
-      columns: {
-        peer: 'Peer',
-        state: 'State',
+      heading: 'Payments',
+      subheading: 'Lightning and Fabric payment channels this Fabric node holds',
+      manage: 'Lightning',
+      manageTitle: 'Open the Lightning page to open, pay, or close channels',
+      loading: 'Loading payment channels…',
+      listLabel: 'Payment channels',
+      filtersLabel: 'Show channels',
+      filters: { all: 'All' },
+      kinds: { lightning: 'Lightning', fabric: 'Fabric' },
+      status: {
+        active: 'Active',
+        offline: 'Peer offline',
+        pending: 'Opening',
+        closing: 'Closing',
+        closed: 'Closed'
+      },
+      summary: {
+        label: 'Channel liquidity',
         capacity: 'Capacity',
-        balance: 'Our balance',
-        shortId: 'Short channel ID'
-      }
+        capacityHint: 'In active channels',
+        canSend: 'Can send',
+        canReceive: 'Can receive',
+        channels: 'Channels',
+        channelsValue: (active, total) => `${active} of ${total}`,
+        channelsHint: 'Active now',
+        barHeading: 'Liquidity across active channels'
+      },
+      legend: {
+        local: 'This Fabric node’s balance: can send',
+        remote: 'Peers’ balance: can receive'
+      },
+      bar: {
+        aria: (local, localPct, remote, remotePct) => `This Fabric node ${local} (${localPct}%), peer ${remote} (${remotePct}%)`,
+        localTitle: (amount, share) => `This Fabric node: ${amount} (${share}%). This Fabric node can send this much.`,
+        remoteTitle: (amount, share) => `Peer: ${amount} (${share}%). This Fabric node can receive this much.`,
+        empty: 'No balance'
+      },
+      liquidity: {
+        outbound: 'Mostly this Fabric node’s: little room to receive',
+        inbound: 'Mostly the peer’s: little room to send'
+      },
+      liquiditySummary: {
+        balanced: 'Balanced: this Fabric node can both send and receive.',
+        outbound: 'Mostly this Fabric node’s side: it can send, but has little room to receive. Open a channel toward this Fabric node, or spend through these channels, to make room.',
+        inbound: 'Mostly the peers’ side: this Fabric node can receive, but has little to send. Add funds to a channel, or receive payments, to send more.'
+      },
+      lopsided: (n) => `${n} ${n === 1 ? 'channel is' : 'channels are'} lopsided (more than 80% on one side).`,
+      row: {
+        capacity: 'Capacity',
+        unknownPeer: 'Unknown peer',
+        local: (amount, share) => `This Fabric node ${amount} · ${share}`,
+        remote: (amount, share) => `Peer ${amount} · ${share}`,
+        htlcs: (n) => `${n} pending ${n === 1 ? 'payment' : 'payments'}`,
+        busy: 'Updating',
+        open: (kind, peer) => `Open ${kind} channel with ${peer}`
+      },
+      fabricNote: {
+        loading: 'Loading Fabric channels…',
+        admin: 'Fabric channels are visible to the operator only. Sign in with the admin token to see them.',
+        disabled: 'Fabric payment channels are off on this Fabric node. Turn on market channels in the Fabric node settings to use them.',
+        unavailable: 'Fabric payment channels are not available on this Fabric node.'
+      },
+      empty: 'No Lightning channels yet. Open one from the Lightning page.',
+      emptyFabric: 'No Fabric channels yet. They open when another Fabric node pays this Fabric node for documents through a channel.',
+      emptyAll: 'No payment channels yet. Lightning channels open from the Lightning page; Fabric channels open when another node pays this Fabric node through one.'
     }
   },
 
@@ -535,7 +727,7 @@ module.exports = {
     loading: 'Loading contract…',
     error: {
       heading: 'Could not load contract',
-      fallback: 'Could not load this contract. Check that the Hub is running, then try again.',
+      fallback: 'Could not load this contract. Check that the Fabric node is running, then try again.',
       hint: 'If the link is old, the contract may no longer exist. Use All contracts above to find it.'
     },
     empty: 'This contract has no data. It may no longer exist. Use All contracts above to find another.',
@@ -546,59 +738,59 @@ module.exports = {
     },
     about: {
       heading: 'How execution contracts work',
-      intro: 'Peers can agree on a program, check that each run gives the same result, and tie the Hub’s state to Bitcoin:',
+      intro: 'Peers can agree on a program, check that each run gives the same result, and tie the Fabric node’s state to Bitcoin:',
       registryLabel: 'Registry:',
       registry: 'When Bitcoin is running, a program is published only after an on-chain payment for its exact contents.',
       runLabel: 'Run check:',
-      run: 'The Hub returns a fingerprint of each run. Running it in your browser should give the same fingerprint; a difference means the inputs or code differ.',
+      run: 'The Fabric node returns a fingerprint of each run. Running it in your browser should give the same fingerprint; a difference means the inputs or code differ.',
       checkpointLabel: 'Bitcoin checkpoint (regtest):',
-      checkpoint: 'After a successful run on the Hub, an operator can record the fingerprint in a Bitcoin transaction from the Hub wallet.',
+      checkpoint: 'After a successful run on the Fabric node, an operator can record the fingerprint in a Bitcoin transaction from the Fabric node wallet.',
       federationLabel: 'Federation:',
       federationBefore: 'Sidechain updates and Beacon checkpoints need signatures from the signer set on',
       federationLink: 'Beacon Federation',
       federationAfter: '. It does not apply to publishing or running programs.',
-      developer: 'Registry: an L1 payment to the Hub invoice for a fixed programDigest before CreateExecutionContract accepts the publish. Run: the Hub interpreter returns runCommitmentHex, the hash of the canonical trace. Checkpoint: OP_RETURN of that digest from the Hub wallet. Federation: enforced only for SubmitSidechainStatePatch and Beacon epoch federationWitness fields.'
+      developer: 'Registry: an L1 payment to the Fabric node invoice for a fixed programDigest before CreateExecutionContract accepts the publish. Run: the Fabric node interpreter returns runCommitmentHex, the hash of the canonical trace. Checkpoint: OP_RETURN of that digest from the Fabric node wallet. Federation: enforced only for SubmitSidechainStatePatch and Beacon epoch federationWitness fields.'
     },
     registry: {
       heading: 'Paid on Bitcoin',
-      body: 'This program was published with a verified on-chain payment to the Hub’s invoice address.',
+      body: 'This program was published with a verified on-chain payment to the Fabric node’s invoice address.',
       checkingHeading: 'Checking the registry payment…',
       checkingBody: 'Comparing the Bitcoin transaction with the registry invoice.',
       verified: 'Registry payment confirmed on Bitcoin',
       failed: 'Payment check did not pass',
-      failedBody: 'Check the funding transaction. The Hub may still list the contract if it could not check the payment just now.'
+      failedBody: 'Check the funding transaction. The Fabric node may still list the contract if it could not check the payment just now.'
     },
     tx: {
       loadFailed: 'Could not load the transaction.',
-      notFound: 'This Hub has no record of the transaction.'
+      notFound: 'This Fabric node has no record of the transaction.'
     },
     verifiedBody: (amount, confirmations, inMempool) => `At least ${sats(amount)} reached the invoice address. Confirmations: ${confirmations != null ? confirmations : 'none yet'}${inMempool ? ' (still waiting in the mempool)' : ''}.`,
     noProgram: {
       heading: 'No program to run',
       body: 'This contract record has no program. It may be an old record or a failed publish. Publish it again from the Contracts page.',
-      developer: 'The record has no program object. Check contracts/<id>.json in the Hub store.',
+      developer: 'The record has no program object. Check contracts/<id>.json in the Fabric node store.',
       buttonTitle: 'This contract has no program'
     },
     program: {
       heading: 'Program',
-      description: 'Run the program in your browser or on the Hub, then compare the two fingerprints. On regtest you can record a successful Hub run in a Bitcoin transaction.',
-      developer: 'Run on Hub calls RunExecutionContract through POST /services/rpc (the same methods as WebSocket JSON-RPC). Compare runCommitmentHex with the browser run.',
+      description: 'Run the program in your browser or on the Fabric node, then compare the two fingerprints. On regtest you can record a successful Fabric node run in a Bitcoin transaction.',
+      developer: 'Run on Fabric node calls RunExecutionContract through POST /services/rpc (the same methods as WebSocket JSON-RPC). Compare runCommitmentHex with the browser run.',
       runLocal: 'Run in browser',
-      runHub: 'Run on Hub'
+      runHub: 'Run on Fabric node'
     },
     hubRun: {
-      errorHeading: 'Could not run on the Hub',
-      noProgram: 'This contract has no program, so the Hub cannot run it.',
-      failed: 'The Hub could not run the program.',
-      empty: 'The Hub sent an empty reply. Try again.',
-      hint: 'Check that the Hub is reachable, then try again.',
-      unreadable: 'The Hub sent an unreadable reply. Check that it is running, then try again.',
+      errorHeading: 'Could not run on the Fabric node',
+      noProgram: 'This contract has no program, so the Fabric node cannot run it.',
+      failed: 'The Fabric node could not run the program.',
+      empty: 'The Fabric node sent an empty reply. Try again.',
+      hint: 'Check that the Fabric node is reachable, then try again.',
+      unreadable: 'The Fabric node sent an unreadable reply. Check that it is running, then try again.',
       signingHeading: 'Signing request not created',
-      signingBody: 'The run finished, but the Hub did not create a signing request for it. See the raw result below.',
+      signingBody: 'The run finished, but the Fabric node did not create a signing request for it. See the raw result below.',
       noFingerprintHeading: 'No run fingerprint',
-      noFingerprintBody: 'The Hub returned a result without a fingerprint. It may have failed to compute one.',
-      rawHeading: 'Raw Hub result (JSON)',
-      traceHeading: 'Steps the Hub ran',
+      noFingerprintBody: 'The Fabric node returned a result without a fingerprint. It may have failed to compute one.',
+      rawHeading: 'Raw Fabric node result (JSON)',
+      traceHeading: 'Steps the Fabric node ran',
       step: (n, op) => `Step ${n}${op ? ` · ${op}` : ''}`
     },
     localRun: {
@@ -608,21 +800,21 @@ module.exports = {
     },
     fingerprint: {
       heading: 'Run fingerprint',
-      notOk: 'This run on the Hub did not finish. The fingerprint is shown for comparison, but it can be recorded on Bitcoin only after a successful run.',
+      notOk: 'This run on the Fabric node did not finish. The fingerprint is shown for comparison, but it can be recorded on Bitcoin only after a successful run.',
       copy: 'Copy fingerprint',
       compare: 'Select Run in browser to compare this fingerprint with your own run.',
       match: 'Matches your browser run.',
       mismatch: 'Does not match your browser run. Reload the page, then run it in the browser again.',
-      checking: 'Checking whether this Hub can record it on regtest…',
+      checking: 'Checking whether this Fabric node can record it on regtest…',
       needAdminBefore: 'Add the admin token in this browser to record this on regtest. Open',
       needAdminLink: 'Settings',
       anchor: 'Record on regtest',
-      anchorNote: 'Uses the Hub wallet and the admin token. Mine a block first if the wallet is empty.',
-      anchorUnavailable: 'Recording a run on Bitcoin works only when this Hub runs Bitcoin on regtest.',
+      anchorNote: 'Uses the Fabric node wallet and the admin token. Mine a block first if the wallet is empty.',
+      anchorUnavailable: 'Recording a run on Bitcoin works only when this Fabric node runs Bitcoin on regtest.',
       anchorErrorHeading: 'Could not record the run',
-      anchorFailed: 'The Hub could not record the run.',
-      anchorHint: 'This needs regtest and the admin token. Check the Hub wallet, then try again.',
-      noTxid: 'The Hub did not return a transaction ID.',
+      anchorFailed: 'The Fabric node could not record the run.',
+      anchorHint: 'This needs regtest and the admin token. Check the Fabric node wallet, then try again.',
+      noTxid: 'The Fabric node did not return a transaction ID.',
       viewAnchor: (shortTxid) => `View transaction ${shortTxid}…`
     },
     table: {
@@ -643,7 +835,7 @@ module.exports = {
     storage: {
       heading: 'Details',
       bondHeading: 'Paid on Bitcoin',
-      bondBody: 'This contract records the invoice address and amount the Hub checked before storing the document. The check below runs again against Bitcoin.',
+      bondBody: 'This contract records the invoice address and amount the Fabric node checked before storing the document. The check below runs again against Bitcoin.',
       bondDeveloper: 'The CreateDistributeInvoice destination and amount checked when CreateStorageContract ran. The check repeats GET /services/bitcoin/transactions/:txid?address=&amountSats=.',
       checkingHeading: 'Checking the storage payment…',
       checkingBody: 'Comparing the Bitcoin transaction with the storage invoice.',
@@ -670,13 +862,13 @@ module.exports = {
   collaboration: {
     noToken: {
       heading: 'Admin token required',
-      bodyBefore: 'Collaboration needs the Hub admin token from first-time setup. Add it under',
+      bodyBefore: 'Collaboration needs the Fabric node admin token from first-time setup. Add it under',
       link: 'Settings → Admin',
       bodyAfter: ', then come back.'
     },
     title: 'Collaboration',
     subtitle: 'Contacts, shared-signing groups, and invitations',
-    notReady: 'Still connecting to the Hub. Try again in a moment.',
+    notReady: 'Still connecting to the Fabric node. Try again in a moment.',
     remove: 'Remove',
     contacts: {
       heading: 'Contacts',

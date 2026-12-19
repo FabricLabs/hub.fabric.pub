@@ -6,9 +6,7 @@ const { useLocation, Link, useNavigate } = require('react-router-dom');
 
 const {
   Button,
-  Divider,
   Form,
-  Grid,
   Header,
   Icon,
   Input,
@@ -18,7 +16,6 @@ const {
   Message,
   Modal,
   Segment,
-  Statistic,
   Table
 } = require('semantic-ui-react');
 const GraphDocumentPreview = require('./GraphDocumentPreview');
@@ -42,6 +39,9 @@ const {
   fabricPeerWindowBytes
 } = require('../functions/peerIdentity');
 const {
+  PEER_FILTERS,
+  filterPeerRows,
+  countPeerRowsByFilter,
   formatPeerBytes,
   inventoryDocCountForFabricPeer
 } = require('../functions/peerListFormat');
@@ -98,6 +98,41 @@ function writePrimaryPeerAddress (addr) {
   } catch (e) {}
 }
 
+const CARD_STYLE = Object.freeze({
+  borderRadius: 8,
+  border: '1px solid rgba(34, 36, 38, 0.1)',
+  boxShadow: '0 1px 3px rgba(0, 0, 0, 0.05)'
+});
+
+/** One figure in the Peers summary row. */
+function PeerStatTile ({ icon, color, label, value, hint }) {
+  return (
+    <div
+      role="listitem"
+      style={{
+        padding: '0.75em 0.9em',
+        borderRadius: 8,
+        background: 'rgba(0, 0, 0, 0.025)',
+        border: '1px solid rgba(34, 36, 38, 0.08)',
+        minWidth: 0
+      }}
+    >
+      <div style={{ fontSize: '0.78em', color: '#767676', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+        <Icon name={icon} color={color} size="small" aria-hidden="true" />
+        {label}
+      </div>
+      <div style={{ fontSize: '1.35em', fontWeight: 600, marginTop: '0.2em', fontVariantNumeric: 'tabular-nums', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        {value}
+      </div>
+      {hint ? (
+        <div style={{ fontSize: '0.82em', color: '#767676', marginTop: '0.15em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {hint}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function UnifiedPeersPaginatedList ({
   unifiedPeers,
   primaryPeerNorm,
@@ -109,10 +144,14 @@ function UnifiedPeersPaginatedList ({
   const navigate = useNavigate();
   const [sortColumn, setSortColumn] = React.useState('seen');
   const [sortDirection, setSortDirection] = React.useState('descending');
-  const sortedPeers = sortFabricPeersByColumn(unifiedPeers, sortColumn, sortDirection);
+  const [filter, setFilter] = React.useState('all');
+  const [query, setQuery] = React.useState('');
+  const filterCounts = countPeerRowsByFilter(unifiedPeers);
+  const visiblePeers = filterPeerRows(unifiedPeers, { filter, query });
+  const sortedPeers = sortFabricPeersByColumn(visiblePeers, sortColumn, sortDirection);
   const first = sortedPeers.at(0);
   const last = sortedPeers.length ? sortedPeers.at(-1) : null;
-  const resetKey = `${sortedPeers.length}:${sortColumn}:${sortDirection}:${first && (first.id || first.address)}:${last && (last.id || last.address)}`;
+  const resetKey = `${filter}:${query}:${sortedPeers.length}:${sortColumn}:${sortDirection}:${first && (first.id || first.address)}:${last && (last.id || last.address)}`;
   const {
     slice,
     page,
@@ -140,15 +179,59 @@ function UnifiedPeersPaginatedList ({
 
   return (
     <>
+      <div
+        role="toolbar"
+        aria-label={plt.toolbarLabel}
+        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5em', flexWrap: 'wrap', marginTop: '0.75em' }}
+      >
+        <Button.Group size="mini" basic aria-label={plt.filtersLabel}>
+          {PEER_FILTERS.map((f) => (
+            <Button
+              key={f}
+              type="button"
+              active={filter === f}
+              aria-pressed={filter === f}
+              onClick={() => setFilter(f)}
+            >
+              {plt.filters[f]}
+              <span style={{ marginLeft: '0.4em', color: '#888', fontVariantNumeric: 'tabular-nums' }}>{filterCounts[f]}</span>
+            </Button>
+          ))}
+        </Button.Group>
+        <Input
+          size="small"
+          icon="search"
+          iconPosition="left"
+          placeholder={plt.searchPlaceholder}
+          aria-label={plt.searchLabel}
+          value={query}
+          onChange={(e, d) => setQuery(d.value)}
+          style={{ flex: '0 1 18rem', minWidth: '12rem' }}
+        />
+      </div>
+      {sortedPeers.length === 0 ? (
+        <div role="status" style={{ padding: '1.5em 0.5em', textAlign: 'center', color: '#767676' }}>
+          <p style={{ margin: 0 }}>{plt.noMatch}</p>
+          <Button
+            type="button"
+            size="small"
+            basic
+            style={{ marginTop: '0.65em' }}
+            onClick={() => { setFilter('all'); setQuery(''); }}
+          >
+            {plt.clearFilters}
+          </Button>
+        </div>
+      ) : null}
+      {sortedPeers.length > 0 ? (
       <Table
         compact
-        celled
-        striped
+        basic="very"
         selectable
         sortable
         size="small"
         unstackable
-        style={{ marginTop: '0.75em', tableLayout: 'fixed' }}
+        style={{ marginTop: '0.5em', tableLayout: 'fixed' }}
       >
         <Table.Header>
           <Table.Row>
@@ -390,6 +473,7 @@ function UnifiedPeersPaginatedList ({
           })}
         </Table.Body>
       </Table>
+      ) : null}
       {total > 0 && (
         <div
           style={{
@@ -412,9 +496,6 @@ function UnifiedPeersPaginatedList ({
           />
         </div>
       )}
-      <p style={{ color: '#767676', fontSize: '0.82em', marginTop: '0.65em', lineHeight: 1.45 }}>
-        {plt.note}
-      </p>
     </>
   );
 }
@@ -667,30 +748,89 @@ class PeersPage extends React.Component {
       })
       : null;
 
+    const connectedPeerCount = unifiedPeers.filter((p) => p && p.status === 'connected').length;
+    const canAddPeer = isLoggedIn && typeof onAddPeer === 'function';
+    const statusColor = bridgeFabricPaused ? 'yellow' : (isOnline ? 'green' : 'grey');
+    const statusText = isOnline ? (bridgeFabricPaused ? pl.self.paused : pl.self.online) : pl.self.offline;
+    const copyShareable = () => {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(shareableString);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = shareableString;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        toast.success(pl.self.copied);
+      } catch (e) {}
+    };
+    const addDefaultPeerButtons = canAddPeer ? (
+      <>
+        <Button
+          size="small"
+          primary
+          type="button"
+          onClick={() => {
+            writePrimaryPeerAddress(DEFAULT_PRIMARY_FABRIC_HUB);
+            onAddPeer({ address: DEFAULT_PRIMARY_FABRIC_HUB });
+          }}
+          title={pl.primary.addPrimaryTitle}
+        >
+          <Icon name="star" aria-hidden="true" />
+          {pl.primary.addPrimary(DEFAULT_PRIMARY_FABRIC_HUB)}
+        </Button>
+        <Button
+          size="small"
+          basic
+          type="button"
+          onClick={() => onAddPeer({ address: DEFAULT_RELAY_PEER })}
+          title={pl.primary.addRelayTitle}
+        >
+          <Icon name="add" aria-hidden="true" />
+          {pl.primary.addRelay(DEFAULT_RELAY_PEER)}
+        </Button>
+      </>
+    ) : null;
+
     return (
       <fabric-hub-peers class='fade-in' data-testid="hub-peers-page">
-        <Segment style={{ clear: 'both', borderRadius: 4, boxShadow: '0 1px 6px rgba(0,0,0,0.06)' }}>
+        <Segment style={CARD_STYLE}>
           <section aria-labelledby="peers-page-heading" aria-describedby="peers-page-summary">
             <div
-              style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75em', flexWrap: 'wrap', marginBottom: '0.5em' }}
+              style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.75em', flexWrap: 'wrap' }}
               role="banner"
             >
-              <Button basic size="small" as={Link} to="/">
-                <Icon name="arrow left" aria-hidden="true" />
-                {pl.home}
-              </Button>
-              <div style={{ flex: '1 1 14rem', minWidth: 0 }}>
+              <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
                 <Header as="h2" id="peers-page-heading" style={{ margin: 0 }}>
-                  <Header.Content>{pl.title}</Header.Content>
+                  <Header.Content>
+                    {pl.title}
+                    {networkStatus ? (
+                      <Label size="tiny" circular empty color={statusColor} title={statusText} style={{ marginLeft: '0.5em', verticalAlign: 'middle' }} />
+                    ) : null}
+                  </Header.Content>
                 </Header>
-                <p id="peers-page-summary" style={{ margin: '0.4em 0 0', color: '#555', maxWidth: '52rem', lineHeight: 1.55 }}>
-                  {pl.intro}
+                <p id="peers-page-summary" style={{ margin: '0.35em 0 0', color: '#555', maxWidth: '48rem', lineHeight: 1.5 }}>
+                  {pl.summary}
                 </p>
-                <details className="hub-developer-details" style={{ marginTop: '0.4em', maxWidth: '52rem' }}>
-                  <summary style={{ cursor: 'pointer', color: '#555' }}>{common.developerDetails}</summary>
-                  <p style={{ margin: '0.35em 0 0', color: '#666', fontSize: '0.9em', lineHeight: 1.5 }}>{pl.introDeveloper}</p>
-                </details>
               </div>
+              {isLoggedIn ? (
+                <div style={{ display: 'flex', gap: '0.5em', flexWrap: 'wrap' }}>
+                  {typeof onRefreshPeers === 'function' ? (
+                    <Button size="small" basic icon="refresh" onClick={onRefreshPeers} title={plt.refreshTitle} aria-label={common.actions.refresh} />
+                  ) : null}
+                  {typeof onAddPeer === 'function' ? (
+                    <Button size="small" primary type="button" onClick={this._openAddPeerModal}>
+                      <Icon name="add" />
+                      {plt.add}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           </section>
 
@@ -698,374 +838,77 @@ class PeersPage extends React.Component {
             <div
               role="status"
               aria-live="polite"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.75em',
-                flexWrap: 'wrap',
-                padding: '1rem 0 0.25rem',
-                color: '#555'
-              }}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.75em', flexWrap: 'wrap', padding: '1rem 0 0.25rem', color: '#555' }}
             >
               <Loader active inline size="small" />
               <span>{pl.loading}</span>
             </div>
           ) : (
-            <>
-              <Divider section />
-              <Grid stackable>
-                <Grid.Row verticalAlign="middle">
-                  <Grid.Column computer={10} tablet={16}>
-                    <Header as="h3" size="small" style={{ marginTop: 0 }}>
-                      <Header.Content>
-                        {pl.self.heading}
-                        <Label
-                          size="small"
-                          style={{ marginLeft: '0.5em', verticalAlign: 'middle' }}
-                          color={bridgeFabricPaused ? 'yellow' : (isOnline ? 'green' : 'grey')}
-                        >
-                          {isOnline ? (bridgeFabricPaused ? pl.self.paused : pl.self.online) : pl.self.offline}
-                        </Label>
-                      </Header.Content>
-                    </Header>
-                    <p style={{ margin: '0.25em 0 0.5em', color: '#666', fontSize: '0.92em' }}>
-                      <strong>{pl.self.state}</strong> {(state && state.status) || pl.self.stateUnknown}
-                      {bridgeFabricPaused ? <> {pl.self.pausedHint}</> : null}
-                    </p>
-                    {(shareNodeId || hostPort) ? (
-                      <List relaxed size="small" style={{ marginBottom: '0.5em' }}>
-                        {shareNodeId ? (
-                          <List.Item>
-                            <List.Header>{fabricPeerId ? pl.self.peerId : pl.self.legacyId}</List.Header>
-                            <List.Description>
-                              <code
-                                style={{ wordBreak: 'break-all', fontSize: '0.88em', display: 'block', marginTop: '0.25em' }}
-                                title={fabricPeerId ? pl.self.peerIdTitle : pl.self.legacyIdTitle}
-                              >{shareNodeId}</code>
-                              {legacyUnstableId ? (
-                                <span style={{ fontSize: '0.82em', color: '#886', display: 'block', marginTop: '0.35em' }}>
-                                  {pl.self.legacyIdNote}
-                                </span>
-                              ) : null}
-                            </List.Description>
-                          </List.Item>
-                        ) : null}
-                        {hostPort ? (
-                          <List.Item>
-                            <List.Header>{pl.self.listen}</List.Header>
-                            <List.Description>
-                              <code style={{ wordBreak: 'break-all', fontSize: '0.88em' }}>{hostPort}</code>
-                            </List.Description>
-                          </List.Item>
-                        ) : null}
-                      </List>
-                    ) : null}
-                    {shareableString ? (
-                      <Button
-                        size="small"
-                        basic
-                        icon
-                        labelPosition="left"
-                        onClick={() => {
-                          try {
-                            if (navigator.clipboard && navigator.clipboard.writeText) {
-                              navigator.clipboard.writeText(shareableString);
-                            } else {
-                              const ta = document.createElement('textarea');
-                              ta.value = shareableString;
-                              ta.style.position = 'fixed';
-                              ta.style.opacity = '0';
-                              document.body.appendChild(ta);
-                              ta.select();
-                              document.execCommand('copy');
-                              document.body.removeChild(ta);
-                            }
-                            toast.success(pl.self.copied);
-                          } catch (e) {}
-                        }}
-                        title={pl.self.copyAddressTitle}
-                      >
-                        <Icon name="copy" />
-                        {pl.self.copyAddress}
-                      </Button>
-                    ) : null}
-                  </Grid.Column>
-                  <Grid.Column computer={6} tablet={16}>
-                    <Header as="h3" size="small" style={{ marginTop: 0 }}>{pl.chain.heading}</Header>
-                    <Statistic.Group size="mini" widths={2}>
-                      <Statistic>
-                        <Statistic.Value>{chainHeight != null ? chainHeight : common.none}</Statistic.Value>
-                        <Statistic.Label>{pl.chain.height}</Statistic.Label>
-                      </Statistic>
-                      <Statistic>
-                        <Statistic.Value text style={{ fontSize: '0.95rem', fontFamily: 'monospace' }}>
-                          {tipFull ? (
-                            uf.bitcoinExplorer ? (
-                              <Link to={`/services/bitcoin/blocks/${encodeURIComponent(tipFull)}`} title={tipFull}>
-                                {tipShort}
-                              </Link>
-                            ) : (
-                              <span title={pl.chain.tipExplorerOff(tipFull)}>{tipShort}</span>
-                            )
-                          ) : (
-                            common.none
-                          )}
-                        </Statistic.Value>
-                        <Statistic.Label>{pl.chain.tip}</Statistic.Label>
-                      </Statistic>
-                    </Statistic.Group>
-                    <p style={{ margin: '0.35em 0 0', fontSize: '0.88em', color: '#666' }}>
-                      <strong>{pl.chain.network}</strong> {btcNetwork || common.none}
-                      {mempoolN != null ? (
-                        <span>
-                          {' · '}
-                          <strong>{pl.chain.mempool}</strong> {pl.chain.mempoolCount(mempoolN)}
-                        </span>
-                      ) : null}
-                      {' · '}
-                      <strong>{pl.chain.inView}</strong> {pl.chain.inViewCount(unifiedPeers.length)}
-                    </p>
-                    {bitcoin && bitcoin.available === false && bitcoin.message ? (
-                      <Message warning size="small" style={{ marginTop: '0.65em' }} content={bitcoin.message} />
-                    ) : null}
-                    <Message info size="small" style={{ marginTop: '0.65em' }}>
-                      <p style={{ margin: 0, fontWeight: 600, color: '#333' }}>{pl.chain.relayHeading}</p>
-                      <p style={{ margin: '0.35em 0 0', fontSize: '0.92em', lineHeight: 1.45 }}>
-                        {pl.chain.relayBody}
-                      </p>
-                      <details className="hub-developer-details" style={{ marginTop: '0.35em' }}>
-                        <summary style={{ cursor: 'pointer' }}>{common.developerDetails}</summary>
-                        <p style={{ margin: '0.35em 0 0', fontSize: '0.9em', lineHeight: 1.45 }}>{pl.chain.relayDeveloper}</p>
-                      </details>
-                    </Message>
-                  </Grid.Column>
-                </Grid.Row>
-
-                <Grid.Row>
-                  <Grid.Column width={16}>
-                    <Divider />
-                    <Header as="h3" size="small">{pl.primary.heading}</Header>
-                    <p style={{ margin: '0.35em 0 0', color: '#444', lineHeight: 1.5, maxWidth: '52rem' }}>
-                      {pl.primary.body}
-                    </p>
-                    <p style={{ margin: '0.35em 0 0', color: '#444', lineHeight: 1.5, maxWidth: '52rem' }}>
-                      {pl.primary.payjoin}{' '}
-                      <a href="https://payjoin.org/docs/how-it-works/payjoin-v2-bip-77" target="_blank" rel="noreferrer">{pl.primary.payjoinLink}</a>
-                    </p>
-                    <details className="hub-developer-details" style={{ marginTop: '0.35em', maxWidth: '52rem' }}>
-                      <summary style={{ cursor: 'pointer', color: '#555' }}>{common.developerDetails}</summary>
-                      <p style={{ margin: '0.35em 0 0', color: '#666', fontSize: '0.9em', lineHeight: 1.45 }}>{pl.primary.payjoinDeveloper}</p>
-                    </details>
-                    <Message info size="small" style={{ marginTop: '0.65em', maxWidth: '52rem' }}>
-                      <Message.Header>{pl.primary.coinsHeading}</Message.Header>
-                      <p style={{ margin: '0.35em 0 0', lineHeight: 1.45, fontSize: '0.95em' }}>
-                        {pl.primary.coinsBefore} <Link to="/services/bitcoin/faucet">{pl.primary.coinsFaucet}</Link>{' '}
-                        {pl.primary.coinsMiddle} <Link to="/services/bitcoin">{pl.primary.coinsBitcoin}</Link>{' '}
-                        {pl.primary.coinsAfterBitcoin}{' '}
-                        <a href="https://hub.fabric.pub/services/bitcoin/faucet" target="_blank" rel="noopener noreferrer">hub.fabric.pub/services/bitcoin/faucet</a>.
-                        {' '}{pl.primary.coinsAfter}
-                      </p>
-                    </Message>
-                    {isLoggedIn && typeof onAddPeer === 'function' ? (
-                      <div style={{ marginTop: '0.65em', display: 'flex', flexWrap: 'wrap', gap: '0.5em', alignItems: 'center' }}>
-                        <Button
-                          size="small"
-                          primary
-                          type="button"
-                          onClick={() => {
-                            writePrimaryPeerAddress(DEFAULT_PRIMARY_FABRIC_HUB);
-                            onAddPeer({ address: DEFAULT_PRIMARY_FABRIC_HUB });
-                          }}
-                          title={pl.primary.addPrimaryTitle}
-                        >
-                          <Icon name="star" aria-hidden="true" />
-                          {pl.primary.addPrimary(DEFAULT_PRIMARY_FABRIC_HUB)}
-                        </Button>
-                        <Button
-                          size="small"
-                          type="button"
-                          onClick={() => {
-                            onAddPeer({ address: DEFAULT_RELAY_PEER });
-                          }}
-                          title={pl.primary.addRelayTitle}
-                        >
-                          <Icon name="add" aria-hidden="true" />
-                          {pl.primary.addRelay(DEFAULT_RELAY_PEER)}
-                        </Button>
-                        <span style={{ color: '#666', fontSize: '0.88em' }}>
-                          {pl.primary.saved} <code>{readPrimaryPeerAddress()}</code>. {pl.primary.savedNote}
-                        </span>
-                      </div>
-                    ) : null}
-                  </Grid.Column>
-                </Grid.Row>
-
-                <Grid.Row>
-                  <Grid.Column width={16}>
-                    <Divider />
-                    <Header as="h3" size="small">
-                      <Icon name="video" />
-                      {' '}
-                      {pl.mesh.heading}
-                      <Label size="small" color={webrtcCombined.length > 0 ? 'blue' : 'grey'} style={{ marginLeft: '0.5em' }}>
-                        {pl.mesh.registered(webrtcCombined.length)}
-                      </Label>
-                      {webrtcPeers.length > 0 ? (
-                        <Label size="small" basic color="blue" style={{ marginLeft: '0.35em' }} title={pl.mesh.onHubTitle}>
-                          {pl.mesh.onHub(webrtcPeers.length)}
-                        </Label>
-                      ) : null}
-                      {localWebrtcPeers.length > 0 ? (
-                        <Label size="small" basic color="teal" style={{ marginLeft: '0.35em' }}>
-                          {pl.mesh.local(localWebrtcPeers.length)}
-                        </Label>
-                      ) : null}
-                    </Header>
-                    {meshStatus ? (
-                      <p style={{ margin: '0.35em 0 0.65em', color: '#555', fontSize: '0.92em' }}>
-                        <strong>{pl.mesh.yourId}</strong>{' '}
-                        <code style={{ fontSize: '0.85em' }}>{meshStatus.peerId || pl.mesh.starting}</code>
-                        {' · '}
-                        <strong>{pl.mesh.connected}</strong> {pl.mesh.connectedCount(meshStatus.connected, meshStatus.maxPeers)}
-                        {meshStatus.connecting > 0 ? pl.mesh.connecting(meshStatus.connecting) : ''}
-                        {' · '}
-                        <strong>{pl.mesh.ready}</strong> {meshStatus.ready ? common.states.yes : common.states.no}
-                      </p>
-                    ) : (
-                      <p style={{ margin: '0.35em 0 0.65em', color: '#666', fontSize: '0.92em' }}>
-                        {pl.mesh.intro}
-                      </p>
-                    )}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5em', flexWrap: 'wrap', marginBottom: '0.5em' }}>
-                      {typeof onRepublishWebRTCOffer === 'function' ? (
-                        <Button size="small" basic onClick={onRepublishWebRTCOffer} title={pl.mesh.republishTitle}>
-                          <Icon name="refresh" />
-                          {pl.mesh.republish}
-                        </Button>
-                      ) : null}
-                      {meshStatus && meshStatus.slotsAvailable > 0 && typeof onDiscoverWebRTCPeers === 'function' ? (
-                        <>
-                          <Button
-                            size="small"
-                            primary
-                            onClick={onDiscoverWebRTCPeers}
-                            title={pl.mesh.discoverTitle(meshStatus.slotsAvailable)}
-                          >
-                            <Icon name="search" />
-                            {pl.mesh.discover}
-                          </Button>
-                          <span style={{ color: '#666', fontSize: '0.88em' }}>
-                            {pl.mesh.slotsFree(meshStatus.slotsAvailable)}
-                          </span>
-                        </>
-                      ) : null}
-                      {typeof onConnectWebRTCPeer === 'function' ? (
-                        <Button size="small" basic onClick={this._openConnectPeerModal} title={pl.mesh.connectByIdTitle}>
-                          <Icon name="plug" />
-                          {pl.mesh.connectById}
-                        </Button>
-                      ) : null}
-                      {meshStatus && meshStatus.connected > 0 && typeof onSendWebRTCTestPing === 'function' ? (
-                        <Button
-                          size="small"
-                          basic
-                          onClick={() => {
-                            try {
-                              onSendWebRTCTestPing();
-                            } catch (e) {}
-                          }}
-                          title={pl.mesh.pingTitle}
-                        >
-                          <Icon name="signal" />
-                          {pl.mesh.ping}
-                        </Button>
-                      ) : null}
-                      {localWebrtcPeers.length > 0 && typeof onDisconnectAllWebRTCPeers === 'function' ? (
-                        <Button
-                          size="small"
-                          basic
-                          color="red"
-                          onClick={() => {
-                            try {
-                              onDisconnectAllWebRTCPeers();
-                            } catch (e) {}
-                          }}
-                          title={pl.mesh.disconnectAllTitle}
-                        >
-                          <Icon name="unlink" />
-                          {pl.mesh.disconnectAll}
-                        </Button>
-                      ) : null}
-                    </div>
-                    <p style={{ color: '#666', fontStyle: 'italic', margin: 0, lineHeight: 1.45, fontSize: '0.9em' }}>
-                      {pl.mesh.note}
-                    </p>
-                  </Grid.Column>
-                </Grid.Row>
-
-                {topologyDot ? (
-                  <Grid.Row>
-                    <Grid.Column width={16}>
-                      <Divider />
-                      <section aria-labelledby="peers-topology-h3" aria-describedby="peers-topology-desc">
-                        <Header as="h3" size="small" id="peers-topology-h3">{pl.topology.heading}</Header>
-                        <p id="peers-topology-desc" style={{ color: '#666', marginBottom: '0.65em', lineHeight: 1.45 }}>
-                          {pl.topology.description}
-                        </p>
-                        <GraphDocumentPreview dotSource={topologyDot} skipIdentityGate />
-                        <details className="hub-developer-details" style={{ marginTop: '0.65rem' }}>
-                          <summary style={{ cursor: 'pointer', color: '#555' }}>{net.dotSource}</summary>
-                          <pre style={{ whiteSpace: 'pre-wrap', fontSize: '0.75rem', background: '#f7f7f7', padding: '0.5rem', borderRadius: 4 }}>{topologyDot}</pre>
-                        </details>
-                      </section>
-                    </Grid.Column>
-                  </Grid.Row>
-                ) : null}
-              </Grid>
-            </>
+            <div
+              role="list"
+              aria-label={pl.stats.label}
+              style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(11rem, 1fr))', gap: '0.75em', marginTop: '1em' }}
+            >
+              <PeerStatTile
+                icon="circle"
+                color={statusColor}
+                label={pl.stats.status}
+                value={statusText}
+                hint={(state && state.status) || pl.self.stateUnknown}
+              />
+              <PeerStatTile
+                icon="sitemap"
+                color="blue"
+                label={pl.stats.peers}
+                value={pl.stats.peersValue(connectedPeerCount, unifiedPeers.length)}
+                hint={plt.counts(
+                  fabricPeersSorted.filter((p) => !isWebrtcTransportPeerRow(p)).length,
+                  fabricPeersSorted.filter((p) => isWebrtcTransportPeerRow(p)).length
+                )}
+              />
+              <PeerStatTile
+                icon="exchange"
+                color="teal"
+                label={pl.stats.mesh}
+                value={meshStatus ? pl.mesh.connectedCount(meshStatus.connected, meshStatus.maxPeers) : common.none}
+                hint={meshStatus && meshStatus.ready ? pl.stats.meshReady : pl.stats.meshNotReady}
+              />
+              <PeerStatTile
+                icon="bitcoin"
+                color="orange"
+                label={pl.chain.height}
+                value={chainHeight != null ? chainHeight.toLocaleString() : common.none}
+                hint={tipFull ? (
+                  uf.bitcoinExplorer ? (
+                    <Link to={`/services/bitcoin/blocks/${encodeURIComponent(tipFull)}`} title={tipFull} style={{ fontFamily: 'monospace' }}>
+                      {tipShort}
+                    </Link>
+                  ) : (
+                    <span title={pl.chain.tipExplorerOff(tipFull)} style={{ fontFamily: 'monospace' }}>{tipShort}</span>
+                  )
+                ) : [btcNetwork, mempoolN != null ? pl.chain.mempoolCount(mempoolN) : null].filter(Boolean).join(' · ') || common.none}
+              />
+            </div>
           )}
+          {bitcoin && bitcoin.available === false && bitcoin.message ? (
+            <Message warning size="small" style={{ marginTop: '0.75em' }} content={bitcoin.message} />
+          ) : null}
+          {bridgeFabricPaused ? (
+            <Message warning size="small" style={{ marginTop: '0.75em' }} content={pl.self.pausedHint} />
+          ) : null}
         </Segment>
 
         {networkStatus ? (
-          <Segment style={{ borderRadius: 4, marginTop: '1rem', boxShadow: '0 1px 6px rgba(0,0,0,0.06)' }}>
-            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.75em', flexWrap: 'wrap', marginBottom: '0.35em' }}>
-              <div>
-                <Header as="h3" style={{ margin: 0 }}>
-                  {plt.heading}
-                  <Label size="small" basic color="green" style={{ marginLeft: '0.5em', verticalAlign: 'middle' }}>
-                    {plt.inView(unifiedPeers.length)}
-                  </Label>
-                </Header>
-                <p style={{ margin: '0.35em 0 0', color: '#666', fontSize: '0.9em' }}>
-                  {plt.counts(
-                    fabricPeersSorted.filter((p) => !isWebrtcTransportPeerRow(p)).length,
-                    fabricPeersSorted.filter((p) => isWebrtcTransportPeerRow(p)).length
-                  )}
-                  {webrtcExtraRows.length > 0 ? plt.localOnly(webrtcExtraRows.length) : ''}
-                </p>
-              </div>
-              {isLoggedIn ? (
-                <Button.Group size="small">
-                  {typeof onRefreshPeers === 'function' ? (
-                    <Button icon labelPosition="left" onClick={onRefreshPeers} title={plt.refreshTitle}>
-                      <Icon name="refresh" />
-                      {common.actions.refresh}
-                    </Button>
-                  ) : null}
-                  <Button
-                    primary
-                    type="button"
-                    onClick={() => {
-                      if (typeof onAddPeer !== 'function') return;
-                      this._openAddPeerModal();
-                    }}
-                  >
-                    <Icon name="add" />
-                    {plt.add}
-                  </Button>
-                </Button.Group>
-              ) : null}
-            </div>
+          <Segment style={CARD_STYLE}>
+            <Header as="h3" style={{ margin: 0 }}>
+              <Icon name="sitemap" color="blue" aria-hidden="true" />
+              <Header.Content>
+                {plt.heading}
+                {webrtcExtraRows.length > 0 ? (
+                  <Header.Subheader>{plt.localOnly(webrtcExtraRows.length).replace(/^ · /, '')}</Header.Subheader>
+                ) : null}
+              </Header.Content>
+            </Header>
             {unifiedPeers.length > 0 ? (
               <UnifiedPeersPaginatedList
                 unifiedPeers={unifiedPeers}
@@ -1076,24 +919,192 @@ class PeersPage extends React.Component {
                 onFabricPeerResync={onFabricPeerResync}
               />
             ) : (
-              <p style={{ color: '#666', fontStyle: 'italic', marginTop: '0.5em', lineHeight: 1.45 }}>
-                {plt.emptyBefore} <code>{DEFAULT_PRIMARY_FABRIC_HUB}</code> {plt.emptyAnd} <code>{DEFAULT_RELAY_PEER}</code>{plt.emptyAfter}
-              </p>
+              <div role="status" style={{ textAlign: 'center', padding: '2em 1em 1.5em' }}>
+                <Icon name="sitemap" size="big" color="grey" aria-hidden="true" />
+                <Header as="h4" style={{ margin: '0.5em 0 0.25em' }}>{plt.empty.heading}</Header>
+                <p style={{ color: '#666', maxWidth: '36rem', margin: '0 auto', lineHeight: 1.5 }}>
+                  {plt.empty.body(DEFAULT_PRIMARY_FABRIC_HUB, DEFAULT_RELAY_PEER)}
+                </p>
+                {addDefaultPeerButtons ? (
+                  <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: '0.5em', marginTop: '1em' }}>
+                    {addDefaultPeerButtons}
+                  </div>
+                ) : null}
+              </div>
             )}
           </Segment>
         ) : null}
 
+        {networkStatus ? (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(20rem, 1fr))', gap: '1rem', marginTop: '1rem' }}>
+            <Segment style={{ ...CARD_STYLE, margin: 0 }}>
+              <Header as="h3" size="small" style={{ marginTop: 0 }}>
+                <Icon name="server" aria-hidden="true" />
+                <Header.Content>{pl.self.heading}</Header.Content>
+              </Header>
+              {(shareNodeId || hostPort) ? (
+                <List relaxed size="small" style={{ marginBottom: '0.5em' }}>
+                  {shareNodeId ? (
+                    <List.Item>
+                      <List.Header>{fabricPeerId ? pl.self.peerId : pl.self.legacyId}</List.Header>
+                      <List.Description>
+                        <code
+                          style={{ wordBreak: 'break-all', fontSize: '0.85em', display: 'block', marginTop: '0.25em' }}
+                          title={fabricPeerId ? pl.self.peerIdTitle : pl.self.legacyIdTitle}
+                        >{shareNodeId}</code>
+                        {legacyUnstableId ? (
+                          <span style={{ fontSize: '0.82em', color: '#886', display: 'block', marginTop: '0.35em' }}>
+                            {pl.self.legacyIdNote}
+                          </span>
+                        ) : null}
+                      </List.Description>
+                    </List.Item>
+                  ) : null}
+                  {hostPort ? (
+                    <List.Item>
+                      <List.Header>{pl.self.listen}</List.Header>
+                      <List.Description>
+                        <code style={{ wordBreak: 'break-all', fontSize: '0.85em' }}>{hostPort}</code>
+                      </List.Description>
+                    </List.Item>
+                  ) : null}
+                </List>
+              ) : null}
+              {shareableString ? (
+                <Button size="small" basic icon labelPosition="left" onClick={copyShareable} title={pl.self.copyAddressTitle}>
+                  <Icon name="copy" />
+                  {pl.self.copyAddress}
+                </Button>
+              ) : null}
+            </Segment>
+
+            <Segment style={{ ...CARD_STYLE, margin: 0 }}>
+              <Header as="h3" size="small" style={{ marginTop: 0 }}>
+                <Icon name="exchange" color="teal" aria-hidden="true" />
+                <Header.Content>
+                  {pl.mesh.heading}
+                  <Header.Subheader>
+                    {[
+                      pl.mesh.registered(webrtcCombined.length),
+                      webrtcPeers.length > 0 ? pl.mesh.onHub(webrtcPeers.length) : null,
+                      localWebrtcPeers.length > 0 ? pl.mesh.local(localWebrtcPeers.length) : null
+                    ].filter(Boolean).join(' · ')}
+                  </Header.Subheader>
+                </Header.Content>
+              </Header>
+              {meshStatus ? (
+                <p style={{ margin: '0 0 0.65em', color: '#555', fontSize: '0.9em', lineHeight: 1.5 }}>
+                  <strong>{pl.mesh.yourId}</strong>{' '}
+                  <code style={{ fontSize: '0.85em', wordBreak: 'break-all' }}>{meshStatus.peerId || pl.mesh.starting}</code>
+                  {meshStatus.connecting > 0 ? <span>{pl.mesh.connecting(meshStatus.connecting).replace(/^, /, ' · ')}</span> : null}
+                  {meshStatus.slotsAvailable > 0 ? <span>{' · '}{pl.mesh.slotsFree(meshStatus.slotsAvailable)}</span> : null}
+                </p>
+              ) : (
+                <p style={{ margin: '0 0 0.65em', color: '#666', fontSize: '0.9em', lineHeight: 1.5 }}>
+                  {pl.mesh.intro}
+                </p>
+              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4em', flexWrap: 'wrap' }}>
+                {meshStatus && meshStatus.slotsAvailable > 0 && typeof onDiscoverWebRTCPeers === 'function' ? (
+                  <Button size="small" primary onClick={onDiscoverWebRTCPeers} title={pl.mesh.discoverTitle(meshStatus.slotsAvailable)}>
+                    <Icon name="search" />
+                    {pl.mesh.discover}
+                  </Button>
+                ) : null}
+                {typeof onConnectWebRTCPeer === 'function' ? (
+                  <Button size="small" basic onClick={this._openConnectPeerModal} title={pl.mesh.connectByIdTitle}>
+                    <Icon name="plug" />
+                    {pl.mesh.connectById}
+                  </Button>
+                ) : null}
+                {typeof onRepublishWebRTCOffer === 'function' ? (
+                  <Button size="small" basic icon="refresh" onClick={onRepublishWebRTCOffer} title={pl.mesh.republishTitle} aria-label={pl.mesh.republish} />
+                ) : null}
+                {meshStatus && meshStatus.connected > 0 && typeof onSendWebRTCTestPing === 'function' ? (
+                  <Button
+                    size="small"
+                    basic
+                    icon="signal"
+                    onClick={() => { try { onSendWebRTCTestPing(); } catch (e) {} }}
+                    title={pl.mesh.pingTitle}
+                    aria-label={pl.mesh.ping}
+                  />
+                ) : null}
+                {localWebrtcPeers.length > 0 && typeof onDisconnectAllWebRTCPeers === 'function' ? (
+                  <Button
+                    size="small"
+                    basic
+                    color="red"
+                    icon="unlink"
+                    onClick={() => { try { onDisconnectAllWebRTCPeers(); } catch (e) {} }}
+                    title={pl.mesh.disconnectAllTitle}
+                    aria-label={pl.mesh.disconnectAll}
+                  />
+                ) : null}
+              </div>
+            </Segment>
+          </div>
+        ) : null}
+
+        {topologyDot ? (
+          <Segment style={{ ...CARD_STYLE, marginTop: '1rem' }}>
+            <section aria-labelledby="peers-topology-h3" aria-describedby="peers-topology-desc">
+              <Header as="h3" size="small" id="peers-topology-h3" style={{ marginTop: 0 }}>
+                <Icon name="share alternate" aria-hidden="true" />
+                <Header.Content>{pl.topology.heading}</Header.Content>
+              </Header>
+              <p id="peers-topology-desc" style={{ color: '#666', marginBottom: '0.65em', lineHeight: 1.45 }}>
+                {pl.topology.description}
+              </p>
+              <GraphDocumentPreview dotSource={topologyDot} skipIdentityGate />
+              <details className="hub-developer-details" style={{ marginTop: '0.65rem' }}>
+                <summary style={{ cursor: 'pointer', color: '#555' }}>{net.dotSource}</summary>
+                <pre style={{ whiteSpace: 'pre-wrap', fontSize: '0.75rem', background: '#f7f7f7', padding: '0.5rem', borderRadius: 4 }}>{topologyDot}</pre>
+              </details>
+            </section>
+          </Segment>
+        ) : null}
+
         <Segment basic style={{ marginTop: '1rem', paddingTop: 0 }} id="peers-page-footer">
-          <Divider />
-          <p style={{ margin: 0, color: '#777', fontSize: '0.88em', lineHeight: 1.5, maxWidth: '52rem' }}>
-            <strong>{pl.footer.heading}</strong> {pl.footer.body}
-          </p>
-          <details className="hub-developer-details" style={{ marginTop: '0.35em', maxWidth: '52rem' }}>
-            <summary style={{ cursor: 'pointer', color: '#777', fontSize: '0.88em' }}>{common.developerDetails}</summary>
-            <p style={{ margin: '0.35em 0 0', color: '#777', fontSize: '0.85em', lineHeight: 1.5 }}>{pl.footer.developer}</p>
+          <details>
+            <summary style={{ cursor: 'pointer', color: '#555', fontWeight: 600 }}>{pl.about.heading}</summary>
+            <div style={{ maxWidth: '52rem', color: '#555', fontSize: '0.92em', lineHeight: 1.55 }}>
+              <p style={{ margin: '0.65em 0 0' }}>{pl.intro}</p>
+              <p style={{ margin: '0.65em 0 0' }}><strong>{pl.primary.heading}.</strong> {pl.primary.body}</p>
+              {addDefaultPeerButtons && unifiedPeers.length > 0 ? (
+                <div style={{ marginTop: '0.5em', display: 'flex', flexWrap: 'wrap', gap: '0.5em', alignItems: 'center' }}>
+                  {addDefaultPeerButtons}
+                  <span style={{ color: '#666', fontSize: '0.9em' }}>
+                    {pl.primary.saved} <code>{readPrimaryPeerAddress()}</code>. {pl.primary.savedNote}
+                  </span>
+                </div>
+              ) : null}
+              <p style={{ margin: '0.65em 0 0' }}><strong>{pl.chain.relayHeading}.</strong> {pl.chain.relayBody}</p>
+              <p style={{ margin: '0.65em 0 0' }}>{pl.mesh.note}</p>
+              <p style={{ margin: '0.65em 0 0' }}>
+                {pl.primary.payjoin}{' '}
+                <a href="https://payjoin.org/docs/how-it-works/payjoin-v2-bip-77" target="_blank" rel="noreferrer">{pl.primary.payjoinLink}</a>
+              </p>
+              <p style={{ margin: '0.65em 0 0' }}>
+                <strong>{pl.primary.coinsHeading}.</strong>{' '}
+                {pl.primary.coinsBefore} <Link to="/services/bitcoin/faucet">{pl.primary.coinsFaucet}</Link>{' '}
+                {pl.primary.coinsMiddle} <Link to="/services/bitcoin">{pl.primary.coinsBitcoin}</Link>{' '}
+                {pl.primary.coinsAfterBitcoin}{' '}
+                <a href="https://hub.fabric.pub/services/bitcoin/faucet" target="_blank" rel="noopener noreferrer">hub.fabric.pub/services/bitcoin/faucet</a>.
+                {' '}{pl.primary.coinsAfter}
+              </p>
+              <p style={{ margin: '0.65em 0 0' }}><strong>{pl.footer.heading}</strong> {pl.footer.body}</p>
+              <p style={{ margin: '0.65em 0 0', color: '#767676', fontSize: '0.95em' }}>{plt.note}</p>
+              <details className="hub-developer-details" style={{ marginTop: '0.5em' }}>
+                <summary style={{ cursor: 'pointer', color: '#777' }}>{common.developerDetails}</summary>
+                <p style={{ margin: '0.35em 0 0', color: '#777', fontSize: '0.92em' }}>{pl.introDeveloper}</p>
+                <p style={{ margin: '0.35em 0 0', color: '#777', fontSize: '0.92em' }}>{pl.chain.relayDeveloper}</p>
+                <p style={{ margin: '0.35em 0 0', color: '#777', fontSize: '0.92em' }}>{pl.primary.payjoinDeveloper}</p>
+                <p style={{ margin: '0.35em 0 0', color: '#777', fontSize: '0.92em' }}>{pl.footer.developer}</p>
+              </details>
+            </div>
           </details>
         </Segment>
-
         <Modal
           open={this.state.addPeerModalOpen}
           onClose={this._closeAddPeerModal}

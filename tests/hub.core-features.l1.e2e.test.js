@@ -15,9 +15,10 @@
  *   2. Gossip an application contract, Accept it, iterate sidechain patches and
  *      CONTRACT_MESSAGE frames, then seal a Fabric hallmark (OP_RETURN) that
  *      commits the contracts digest to the tip.
- *   3. Document market: unpriced inventory + SendPeerFile, then priced sealed
- *      publish → P2TR inventory HTLC → ConfirmInventoryHtlcPayment → ciphertext,
- *      with VerifyBitcoinL1Payment / HTTP tx proof.
+ *   3. Document market: unpriced inventory + SendPeerFile, then a priced sealed
+ *      publish listed as a document exchange (bought through the market agent;
+ *      the exchange itself is covered by `@fabric/core` and
+ *      `tests/hubDocumentExchangeSeller.test.js`).
  *   4. WebRTC spokes (one per hub, plus a second on the registry hub):
  *      same-hub signaling, spoke-origin chat + CONTRACT_MESSAGE across the
  *      Fabric mesh, spoke-origin document publish fetched by another spoke.
@@ -44,7 +45,7 @@ const WebSocket = require('ws');
 const Actor = require('@fabric/core/types/actor');
 const Key = require('@fabric/core/types/key');
 const Message = require('@fabric/core/types/message');
-const { HALLMARK_MAGIC_HEX } = require('@fabric/core/functions/fabricHallmark');
+const { HALLMARK_MAGIC_HEX } = require('@fabric/core/types/hallmark');
 
 const { hubSettingsMerge } = require('../functions/hubSettingsMerge');
 const { parseVerboseBlockForSidechainSignals } = require('../functions/sidechainBlockScan');
@@ -187,14 +188,6 @@ function publisherPubkeyHex (hub) {
   return pub.toLowerCase();
 }
 
-function buyerRefundPubkeyHex (hub) {
-  const k = hub && hub.agent && hub.agent.key;
-  if (!k || !k.public || typeof k.public.encodeCompressed !== 'function') {
-    throw new Error('buyer hub has no compressed pubkey');
-  }
-  return String(k.public.encodeCompressed('hex'));
-}
-
 function signFrame (hub, type, body) {
   const msg = Message.fromVector([type, JSON.stringify(body)]);
   msg.signWithKey(hub.agent.key);
@@ -218,7 +211,7 @@ async function gossipFrame (fromHub, msg) {
   }
 }
 
-function waitInventoryItem (buyerHub, docId, { requireHtlc = false, timeoutMs = 30000 } = {}) {
+function waitInventoryItem (buyerHub, docId, { requireExchange = false, timeoutMs = 30000 } = {}) {
   return new Promise((resolve, reject) => {
     let lastSummary = 'no inventoryResponse';
     const timer = setTimeout(() => {
@@ -232,7 +225,7 @@ function waitInventoryItem (buyerHub, docId, { requireHtlc = false, timeoutMs = 
         if (!it) return false;
         const id = String(it.id || it.documentId || '').toLowerCase();
         if (id !== String(docId).toLowerCase()) return false;
-        if (requireHtlc && !(it.htlc && it.htlc.settlementId)) return false;
+        if (requireExchange && !(it.sealed === true && Number(it.exchange) === 1)) return false;
         return true;
       });
       if (!hit) return;
@@ -842,7 +835,7 @@ async function waitTracked (httpBase, pred, timeoutMs = 30000, label = 'tracked 
     const sellerId = hubs[0].agent && hubs[0].agent.identity && hubs[0].agent.identity.id;
     assert.ok(sellerId, 'seller Fabric identity id');
 
-    const freeInvWait = waitInventoryItem(hubs[1], freeId, { requireHtlc: false, timeoutMs: 45000 });
+    const freeInvWait = waitInventoryItem(hubs[1], freeId, { requireExchange: false, timeoutMs: 45000 });
     let freeReq = await rpcSoft(httpBases[1], 'RequestPeerInventory', [String(sellerId), 'documents']);
     if (freeReq && freeReq.status === 'error') {
       freeReq = await rpc(httpBases[1], 'RequestPeerInventory', [
@@ -855,7 +848,7 @@ async function waitTracked (httpBase, pred, timeoutMs = 30000, label = 'tracked 
     }
     const freeItem = await freeInvWait;
     assert.ok(freeItem && (freeItem.id || freeItem.documentId), 'unpriced inventory lists free doc');
-    assert.ok(!freeItem.htlc || !freeItem.htlc.settlementId, 'unpriced inventory has no HTLC quote');
+    assert.ok(!freeItem.exchange, 'unpriced inventory is not an exchange listing');
 
     const fid2 = hubs[2].agent && hubs[2].agent.identity && hubs[2].agent.identity.id;
     let sendFree = await rpcSoft(httpBases[0], 'SendPeerFile', [
@@ -892,101 +885,26 @@ async function waitTracked (httpBase, pred, timeoutMs = 30000, label = 'tracked 
     assert.ok(sealedB64, 'seller holds sealed bytes');
     assert.notStrictEqual(sealedB64, pricedB64, 'priced publish stores ciphertext');
 
-    const buyerHex = buyerRefundPubkeyHex(hubs[1]);
-    const htlcWait = waitInventoryItem(hubs[1], pricedId, { requireHtlc: true, timeoutMs: 45000 });
-    let req = await rpcSoft(httpBases[1], 'RequestPeerInventory', [
-      String(sellerId),
-      'documents',
-      { buyerRefundPublicKey: buyerHex }
-    ]);
+    const exchangeWait = waitInventoryItem(hubs[1], pricedId, { requireExchange: true, timeoutMs: 45000 });
+    let req = await rpcSoft(httpBases[1], 'RequestPeerInventory', [String(sellerId), 'documents']);
     if (req && req.status === 'error') {
       req = await rpc(httpBases[1], 'RequestPeerInventory', [
         `127.0.0.1:${fabricPorts[0]}`,
         'documents',
-        { buyerRefundPublicKey: buyerHex, inventoryTarget: String(sellerId) }
+        { inventoryTarget: String(sellerId) }
       ]);
     }
     assert.ok(!req || req.status !== 'error', req && req.message);
 
-    const quoted = await htlcWait;
-    const htlc = quoted.htlc;
-    assert.ok(htlc.settlementId, 'HTLC settlementId');
-    assert.ok(htlc.paymentAddress, 'HTLC paymentAddress');
-    assert.ok(Number(htlc.amountSats) >= PRICE_SATS, 'HTLC amount covers list price');
+    const listed = await exchangeWait;
+    assert.ok(Number(listed.blobTotal) >= 1, 'exchange listing names its blob count');
+    assert.ok(Number(listed.rateSats) * Number(listed.blobTotal) >= PRICE_SATS, 'per-blob rate covers the list price');
+    assert.strictEqual(listed.htlc, undefined, 'no retired HTLC quote');
 
     const offers = await rpc(httpBases[1], 'ListDocumentOffers', [{ documentId: pricedId }]);
-    const offerHit = (offers && offers.offers || []).find((row) => row && row.htlc && row.htlc.settlementId);
-    assert.ok(offerHit && offerHit.htlc.settlementId === htlc.settlementId, 'offer book keeps compact HTLC quote');
-    assert.ok(!offerHit.htlc.preimageHex, 'offer book must not store preimage');
-
-    if (typeof btc0._loadWallet === 'function') {
-      await btc0._loadWallet(btc0.walletName);
-    }
-    const amountBtc = Number(htlc.amountSats) / 1e8;
-    let fundTxid;
-    if (btc0.walletName && typeof btc0._makeWalletRequest === 'function') {
-      fundTxid = await btc0._makeWalletRequest(
-        'sendtoaddress',
-        [htlc.paymentAddress, amountBtc],
-        btc0.walletName
-      );
-    } else {
-      fundTxid = await btc0._makeRPCRequest('sendtoaddress', [htlc.paymentAddress, amountBtc]);
-    }
-    assert.ok(fundTxid && String(fundTxid).length === 64, 'HTLC funding txid');
-
-    await btc0._makeRPCRequest('generatetoaddress', [1, miningAddr]);
-    const fundedAt = Date.now();
-    while (Date.now() - fundedAt < 20000) {
-      try {
-        let wtx = null;
-        if (btc0.walletName && typeof btc0._makeWalletRequest === 'function') {
-          wtx = await btc0._makeWalletRequest('gettransaction', [String(fundTxid).trim()], btc0.walletName);
-        } else {
-          wtx = await btc0._makeRPCRequest('gettransaction', [String(fundTxid).trim()]);
-        }
-        if (wtx && Number(wtx.confirmations || 0) >= 1) break;
-      } catch (_) {}
-      await sleep(250);
-    }
-
-    let confirm;
-    for (let attempt = 0; attempt < 8; attempt++) {
-      confirm = await rpcSoft(httpBases[0], 'ConfirmInventoryHtlcPayment', [{
-        settlementId: htlc.settlementId,
-        txid: String(fundTxid).trim()
-      }]);
-      if (confirm && confirm.status === 'success') break;
-      await sleep(500);
-    }
-    assert.ok(confirm && confirm.status === 'success', confirm && confirm.message
-      ? `ConfirmInventoryHtlcPayment: ${confirm.message}`
-      : 'ConfirmInventoryHtlcPayment success');
-    assert.strictEqual(confirm.documentId, pricedId);
-    assert.ok(confirm.keyRevealed, 'seller reports HTLC_KEY_REVEAL sent');
-
-    const l1 = await rpc(httpBases[0], 'VerifyBitcoinL1Payment', [{
-      txid: String(fundTxid).trim(),
-      address: htlc.paymentAddress,
-      amountSats: Number(htlc.amountSats)
-    }]);
-    assert.strictEqual(l1.verified, true, `VerifyBitcoinL1Payment: ${JSON.stringify(l1)}`);
-    assert.ok(Number(l1.confirmations) >= 1, 'HTLC funding has a confirmation');
-
-    const httpProof = await httpJson(
-      httpBases[0],
-      'GET',
-      `/services/bitcoin/transactions/${String(fundTxid).trim()}?address=${encodeURIComponent(htlc.paymentAddress)}&amountSats=${Number(htlc.amountSats)}`,
-      null
-    );
-    assert.strictEqual(httpProof.status, 200, httpProof.raw);
-    if (httpProof.body && httpProof.body.verified != null) {
-      assert.strictEqual(httpProof.body.verified, true, 'HTTP L1 payment proof');
-    }
-
-    const delivered = await waitDocumentBytes(httpBases[1], pricedId, 45000, adminTokens[1]);
-    assert.strictEqual(delivered.contentBase64, sealedB64, 'buyer receives seller ciphertext');
-    assert.notStrictEqual(delivered.contentBase64, pricedB64, 'buyer store is still sealed');
+    const offerHit = (offers && offers.offers || []).find((row) => row && row.exchange === 1);
+    assert.ok(offerHit, 'offer book keeps the exchange listing');
+    assert.ok(!offerHit.htlc, 'offer book holds no HTLC quote');
     suite.pricedId = pricedId;
     suite.sealedB64 = sealedB64;
   });
@@ -1128,11 +1046,11 @@ async function waitTracked (httpBase, pred, timeoutMs = 30000, label = 'tracked 
     assert.strictEqual(viaSpoke.document.contentBase64, spokeB64, 'hub 2 spoke received spoke-origin document');
 
     if (suite.pricedId && suite.sealedB64) {
-      const htlcDoc = await spokes[1].rpc('GetDocument', [{ id: suite.pricedId }]);
-      assert.ok(htlcDoc && htlcDoc.document, 'buyer spoke sees HTLC document');
-      assert.strictEqual(htlcDoc.document.contentBase64, undefined,
-        'a client without the admin token never gets the bought ciphertext');
-      assert.strictEqual(htlcDoc.document.contentWithheld, true);
+      const sealedDoc = await spokes[0].rpc('GetDocument', [{ id: suite.pricedId }]);
+      assert.ok(sealedDoc && sealedDoc.document, 'seller spoke sees the priced document');
+      assert.strictEqual(sealedDoc.document.contentBase64, undefined,
+        'a client without the admin token never gets the sealed ciphertext');
+      assert.strictEqual(sealedDoc.document.contentWithheld, true);
     }
   });
 });

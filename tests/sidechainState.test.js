@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('assert');
-const sidechainState = require('../functions/sidechainState');
+const sidechainState = require('@fabric/core/types/chain').sidechain;
 
 describe('sidechainState', function () {
   it('/services/rsi path is valid under typical policy', function () {

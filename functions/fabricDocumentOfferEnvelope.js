@@ -5,7 +5,7 @@
  * (offer aliases live on that module; no separate core file).
  */
 
-const core = require('@fabric/core/functions/publishedDocumentEnvelope');
+const core = require('@fabric/core/types/document').publishEnvelope;
 
 /**
  * First-class AMP opcode for a document-inventory JSON `type`. Core Peer drops

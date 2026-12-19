@@ -52,10 +52,6 @@ function ActivitiesHome (props) {
     <fabric-hub-activities class="fade-in">
       <Segment>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35em', alignItems: 'center' }}>
-          <Button basic as={Link} to="/" size="small" icon labelPosition="left">
-            <Icon name="arrow left" aria-hidden="true" />
-            {t.home.backHome}
-          </Button>
           <Button
             as={Link}
             to="/notifications"

@@ -76,6 +76,7 @@ const {
 const Bridge = require('./Bridge');
 const BitcoinHome = require('./BitcoinHome');
 const LightningHome = require('./LightningHome');
+const BitcoinNodeHome = require('./BitcoinNodeHome');
 const BitcoinBlockList = require('./BitcoinBlockList');
 const FaucetHome = require('./FaucetHome');
 const Onboarding = require('./Onboarding');
@@ -311,10 +312,9 @@ function UnknownRouteShell () {
           <>
             {' · '}
             <Link
-              to={{
-                pathname: '/services/bitcoin',
-                hash: uf.bitcoinPayments ? 'fabric-bitcoin-payjoin' : 'fabric-bitcoin-lightning'
-              }}
+              to={uf.bitcoinPayments
+                ? { pathname: '/payments', hash: 'wealth-payjoin-board' }
+                : { pathname: '/services/lightning' }}
             >
               {t.shell.notFound.treasury}
             </Link>
@@ -337,7 +337,7 @@ function NavigatePayjoinSpaAlias () {
   if (uf.bitcoinPayments) {
     return <Navigate to={{ pathname: '/payments', hash: 'wealth-payjoin-board' }} replace />;
   }
-  return <Navigate to={{ pathname: '/services/bitcoin', hash: 'fabric-bitcoin-payjoin' }} replace />;
+  return <Navigate to={{ pathname: '/services/bitcoin', hash: 'operator-managed-deposits-heading' }} replace />;
 }
 
 const BitcoinResourcesHome = require('./BitcoinResourcesHome');
@@ -365,6 +365,7 @@ const FabricPostSetupIdentityWizard = require('./fabricIdentity/FabricPostSetupI
 const PeerList = require('./PeerList');
 const PeerView = require('./PeerView');
 const TopPanel = require('./TopPanel');
+const HubBreadcrumbs = require('./HubBreadcrumbs');
 const HubAlertStack = require('./HubAlertStack');
 
 /** Alert dismiss PUT uses admin token only on admin settings routes (not on general pages). */
@@ -383,6 +384,7 @@ const {
 const { ToastContainer, toast: toastify, Slide } = require('react-toastify');
 const { toast } = require('../functions/toast');
 const SecurityHome = require('./SecurityHome');
+const IdentityHome = require('./IdentityHome');
 const SignerRulesHome = require('./SignerRulesHome');
 const DelegationRequestWatcher = require('./DelegationRequestWatcher');
 const SettingsHome = require('./SettingsHome');
@@ -568,6 +570,7 @@ class HubInterface extends React.Component {
       isAuthenticated: false,
       isLoading: true,
       needsSetup: false,
+      bitcoinSetup: null,
       setupChecked: false,
       hubRuntime: null,
       meshAvailable: false,
@@ -620,6 +623,7 @@ class HubInterface extends React.Component {
     this._handleIdentityManagerUnlockSuccess = this._handleIdentityManagerUnlockSuccess.bind(this);
     this._handleIdentityManagerForget = this._handleIdentityManagerForget.bind(this);
     this._fabricAccountChange = this._fabricAccountChange.bind(this);
+    this._identityVaultLabelChange = this._identityVaultLabelChange.bind(this);
     this._openFederationInviteReview = this._openFederationInviteReview.bind(this);
     this._dismissFederationInviteBanner = this._dismissFederationInviteBanner.bind(this);
     this._openIdentityModalForUser = this._openIdentityModalForUser.bind(this);
@@ -696,6 +700,7 @@ class HubInterface extends React.Component {
       } catch (eVer) {}
       this.setState({
         needsSetup: !!classified.needsSetup,
+        bitcoinSetup: json && json.bitcoinSetup && typeof json.bitcoinSetup === 'object' ? json.bitcoinSetup : null,
         setupChecked: true,
         setupStatusTimedOut: false,
         requiresSetupUiSecret: !!classified.requiresSetupUiSecret,
@@ -890,7 +895,7 @@ class HubInterface extends React.Component {
 
   /** Dismiss identity UI only from explicit chrome — ignore Semantic Modal / Portal onClose (mobile-safe). */
   _closeHubIdentityModal () {
-    this.setState({ uiIdentityOpen: false });
+    this.setState({ uiIdentityOpen: false, identityLoginMethod: null });
   }
 
   openIdentityManager () {
@@ -1064,6 +1069,15 @@ class HubInterface extends React.Component {
     }
   }
 
+  /** Identity Home renamed an account: keep the shell's label in step. */
+  _identityVaultLabelChange (vault) {
+    const current = this.state.uiLocalIdentity;
+    if (!current || current.fabricIdentityMode !== 'account' || !vault || !vault.accounts) return;
+    const cached = Object.values(vault.accounts).find((v) => v && v.account === current.fabricAccountIndex && v.network === current.network);
+    if (!cached || cached.label === current.label) return;
+    this.setState({ uiLocalIdentity: Object.assign({}, current, { label: cached.label }) });
+  }
+
   _openFederationInviteReview () {
     const d = this.state.federationInviteBannerDetail;
     if (!d || !d.inviteId) return;
@@ -1229,7 +1243,9 @@ class HubInterface extends React.Component {
         if (d && d.invitationId) this.setState({ collaborationInviteModalOpen: true, collaborationInviteDetail: d });
       };
       window.addEventListener('fabric:collaborationInvitation', this._fabricCollabInvite);
-      this._onFabricOpenIdentityManager = () => {
+      this._onFabricOpenIdentityManager = (ev) => {
+        const method = ev && ev.detail && typeof ev.detail.method === 'string' ? ev.detail.method : null;
+        this.setState({ identityLoginMethod: method });
         this.openIdentityManager();
       };
       window.addEventListener('fabricOpenIdentityManager', this._onFabricOpenIdentityManager);
@@ -1640,8 +1656,8 @@ class HubInterface extends React.Component {
               onClose={() => this.setState({ federationInviteModalOpen: false, federationInviteDetail: null })}
               getResponderPubkey={() => {
                 const b = this.bridgeRef && this.bridgeRef.current;
-                if (b && typeof b.getHtlcRefundPublicKeyHex === 'function') {
-                  const pk = b.getHtlcRefundPublicKeyHex();
+                if (b && typeof b.getCompressedPublicKeyHex === 'function') {
+                  const pk = b.getCompressedPublicKeyHex();
                   if (pk) return pk;
                 }
                 return (b && typeof b.getNodePubkey === 'function' && b.getNodePubkey()) || '';
@@ -1736,6 +1752,7 @@ class HubInterface extends React.Component {
               ) : (
               <Onboarding
                 nodeName="Hub"
+                checkoutBitcoinListen={this.state.bitcoinSetup && this.state.bitcoinSetup.listen === true ? true : undefined}
                 requiresSetupUiSecret={this.state.requiresSetupUiSecret}
                 onConfigurationComplete={(result) => {
                   if (result && result.token) {
@@ -1844,6 +1861,7 @@ class HubInterface extends React.Component {
                     });
                   }}
                 />
+                <HubBreadcrumbs />
                 <HubAlertStackLocationGate adminToken={this.state.adminToken} />
                 {publicHubVisitor ? null : (
                   <FederationInviteNotificationBanner
@@ -1892,7 +1910,8 @@ class HubInterface extends React.Component {
                       </div>
                     ) : null}
                     <IdentityManager
-                      key="fabric-identity-manager"
+                      key={`fabric-identity-manager:${this.state.identityLoginMethod || ''}`}
+                      initialLoginMethod={this.state.identityLoginMethod || undefined}
                       hubAdminToken={this.state.adminToken}
                       currentIdentity={this.state.uiLocalIdentity}
                       defaultNetwork={hubNetwork}
@@ -2173,8 +2192,9 @@ class HubInterface extends React.Component {
                             void endPassportSession();
                             removeStorageKey('fabric.linkedDevices');
                             removeStorageKey('fabric:documents');
-                            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local && chrome.storage.local.remove) {
-                              chrome.storage.local.remove(['fabric.identity.ext']);
+                            const extStorage = globalThis.chrome && globalThis.chrome.storage && globalThis.chrome.storage.local;
+                            if (extStorage && typeof extStorage.remove === 'function') {
+                              extStorage.remove(['fabric.identity.ext']);
                             }
                           }
                         } catch (e) {}
@@ -2339,6 +2359,15 @@ class HubInterface extends React.Component {
                     ))}
                   />
                   <Route path="/services/payjoin" element={<NavigatePayjoinSpaAlias />} />
+                  <Route
+                    path="/services/bitcoin/node"
+                    element={hubPv((
+                      <BitcoinNodeHome
+                        adminToken={this.state.adminToken}
+                        {...this.props}
+                      />
+                    ))}
+                  />
                   <Route
                     path="/services/bitcoin/blocks"
                     element={hubPv((
@@ -2760,16 +2789,6 @@ class HubInterface extends React.Component {
                             ? bridgeInstance.getDecryptedDocumentContent(id)
                             : null;
                         }}
-                        onUnlockHtlcDocument={async (docId, preimageHex, unlockOptions) => {
-                          if (!this.bridgeRef || !this.bridgeRef.current) {
-                            return { ok: false, error: t.shell.bridgeErrors.notReady };
-                          }
-                          const bridgeInstance = this.bridgeRef.current;
-                          if (typeof bridgeInstance.unlockHtlcEncryptedDocument !== 'function') {
-                            return { ok: false, error: t.shell.bridgeErrors.htlcUnavailable };
-                          }
-                          return bridgeInstance.unlockHtlcEncryptedDocument(docId, preimageHex, unlockOptions);
-                        }}
                         onPublishDocument={(id, opts) => {
                           if (!this.bridgeRef || !this.bridgeRef.current) return;
                           const bridgeInstance = this.bridgeRef.current;
@@ -2862,6 +2881,20 @@ class HubInterface extends React.Component {
                   <Route
                     path="/settings/bitcoin-wallet"
                     element={pv(<SettingsBitcoinWallet identity={local || effectiveAuth} />)}
+                  />
+                  <Route
+                    path="/settings/identity"
+                    element={(
+                      <IdentityHome
+                        identity={local}
+                        onFabricAccountChange={this._fabricAccountChange}
+                        onVaultLabelChange={this._identityVaultLabelChange}
+                      />
+                    )}
+                  />
+                  <Route
+                    path="/identity"
+                    element={<Navigate to="/settings/identity" replace />}
                   />
                   <Route
                     path="/settings/security"

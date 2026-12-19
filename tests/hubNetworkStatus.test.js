@@ -32,10 +32,10 @@ describe('hubNetworkStatus', function () {
     assert.strictEqual(bridgeWebSocketLoadingHint({}), null);
     assert.ok(String(bridgeWebSocketLoadingHint({
       getConnectionStatus: () => ({ websocket: { connected: true, readyState: 1 } })
-    })).includes('Waiting for the Hub'));
+    })).includes('Waiting for the Fabric node'));
     assert.ok(String(bridgeWebSocketLoadingHint({
       getConnectionStatus: () => ({ websocket: { connected: false, readyState: 0 } })
-    })).includes('Connecting to the Hub'));
+    })).includes('Connecting to the Fabric node'));
     assert.ok(String(bridgeWebSocketLoadingHint({
       getConnectionStatus: () => ({ websocket: { connected: false, readyState: 3 } })
     })).includes('Reconnecting'));

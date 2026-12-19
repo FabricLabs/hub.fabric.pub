@@ -155,7 +155,7 @@ async function loginWithPassportPeer (params = {}) {
   const confirmed = await confirmPeerSession(win, opened.session, fetchImpl);
   const hubView = confirmed.view || null;
   if (!hubView || hubView.identity.pubkey !== opened.session.identity.pubkey) {
-    return { ok: false, error: `the Hub did not confirm the session (${confirmed.error || 'another identity'})` };
+    return { ok: false, error: `the Fabric node did not confirm the session (${confirmed.error || 'another identity'})` };
   }
   const view = Object.assign({}, hubView, {
     wallet: opened.session.wallet || hubView.wallet || null,

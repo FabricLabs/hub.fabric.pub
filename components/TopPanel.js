@@ -329,10 +329,9 @@ function TopPanel (props) {
             {!publicHubVisitor && (uiFlags.bitcoinPayments || uiFlags.bitcoinLightning) ? (
               <Dropdown.Item
                 as={Link}
-                to={{
-                  pathname: '/services/bitcoin',
-                  hash: uiFlags.bitcoinPayments ? 'fabric-bitcoin-payjoin' : 'fabric-bitcoin-lightning'
-                }}
+                to={uiFlags.bitcoinPayments
+                  ? { pathname: '/payments', hash: 'wealth-payjoin-board' }
+                  : { pathname: '/services/lightning' }}
                 icon="shield alternate"
                 text={s.nav.treasury}
                 title={s.nav.treasuryTitle}

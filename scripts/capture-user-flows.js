@@ -405,8 +405,8 @@ async function openDocumentCreateForm (page) {
 }
 
 /**
- * Best-effort L1: request inventory from first peer; wait for HTLC panel.
- * When attaching to a live mesh this can populate peer-inventory-htlc.
+ * Best-effort L1: request inventory from first peer; wait for the exchange listing.
+ * When attaching to a live mesh this can populate peer-inventory-exchange.
  */
 async function tryRequestPeerInventory (page, baseUrl, adminToken) {
   try {
@@ -533,7 +533,7 @@ async function runShot (ctx, shot) {
       case 'htlc-fund':
       case 'htlc-confirm': {
         await tryRequestPeerInventory(page, baseUrl, adminToken);
-        const hasHtlc = await waitForTestId(page, 'peer-inventory-htlc', 8000);
+        const hasHtlc = await waitForTestId(page, 'peer-inventory-exchange', 8000);
         if (!hasHtlc) {
           // Fallback: document purchase invoice chrome on DocumentView (same-hub L1 path)
           if (!state.documentId) {
@@ -541,7 +541,7 @@ async function runShot (ctx, shot) {
               state.documentId = await seedPublishedDocument(baseUrl, adminToken);
             } catch (e) {
               result.status = 'skipped';
-              result.reason = `no HTLC panel and seed failed: ${e.message}`;
+              result.reason = `no exchange listing and seed failed: ${e.message}`;
               return result;
             }
           }
@@ -553,7 +553,7 @@ async function runShot (ctx, shot) {
             if (buy) buy.click();
           });
           await sleep(600);
-          result.reason = 'HTLC panel unavailable; captured document purchase / unlock chrome';
+          result.reason = 'exchange listing unavailable; captured document purchase chrome';
         }
         break;
       }

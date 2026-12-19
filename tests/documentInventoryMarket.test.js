@@ -93,52 +93,6 @@ describe('documentInventoryMarket', function () {
     assert.deepStrictEqual(market.listOffers(map).map((o) => o.name), ['build-5'], 'an unpaged response still replaces everything');
   });
 
-  it('keeps a quote when the resync lists its document on a later page', function () {
-    const map = {};
-    const peer = { peerPubkey: '02' + 'ac'.repeat(32) };
-    const doc = (n) => ({ id: String(n).repeat(64).slice(0, 64), name: `build-${n}`, purchasePriceSats: 716, published: true });
-    const quote = { settlementId: 'bb'.repeat(16), paymentAddress: 'bcrt1pquote', amountSats: 716 };
-    market.replacePeerOffers(map, peer, [doc(1), { ...doc(2), htlc: quote }], { inventoryId: 'aaaa' });
-    market.replacePeerOffers(map, peer, [doc(1)], { inventoryId: 'bbbb' });
-    market.replacePeerOffers(map, peer, [doc(2)], { inventoryId: 'bbbb' });
-    const row = market.listOffers(map).find((o) => o.name === 'build-2');
-    assert.strictEqual(row && row.htlc && row.htlc.settlementId, quote.settlementId);
-    assert.ok(!row.quoteHeld, 'listed again, the row is an ordinary offer');
-
-    market.replacePeerOffers(map, peer, [doc(1)], { inventoryId: 'cccc' });
-    assert.ok(market.listOffers(map).some((o) => o.name === 'build-2' && o.quoteHeld), 'held through one snapshot');
-    market.replacePeerOffers(map, peer, [doc(1)], { inventoryId: 'dddd' });
-    assert.deepStrictEqual(market.listOffers(map).map((o) => o.name), ['build-1'], 'a second snapshot without it drops the quote');
-  });
-
-  it('keeps the last few quotes a buyer was given for a document', function () {
-    const map = {};
-    const peer = { peerPubkey: '02' + 'ad'.repeat(32) };
-    const doc = { id: 'ef'.repeat(32), name: 'build', purchasePriceSats: 716, published: true };
-    const quote = (n) => ({ settlementId: String(n).repeat(32), paymentAddress: `bcrt1pquote${n}`, amountSats: 716 });
-    for (let n = 1; n <= 6; n++) market.replacePeerOffers(map, peer, [{ ...doc, htlc: quote(n) }], { inventoryId: `inv${n}` });
-    market.replacePeerOffers(map, peer, [doc], { inventoryId: 'inv7' });
-    const [row] = market.listOffers(map);
-    assert.strictEqual(row.htlc.settlementId, quote(6).settlementId, 'the newest quote is the offer');
-    assert.deepStrictEqual(row.earlierQuotes.map((q) => q.settlementId), [5, 4, 3, 2].map((n) => quote(n).settlementId));
-  });
-
-  it('does not offer a quote at an old price once the resync lists a new one', function () {
-    const map = {};
-    const peer = { peerPubkey: '02' + 'ae'.repeat(32) };
-    const doc = { id: 'cd'.repeat(32), name: 'build', purchasePriceSats: 716, published: true };
-    const quote = { settlementId: 'cc'.repeat(16), paymentAddress: 'bcrt1pquote', amountSats: 716 };
-    market.replacePeerOffers(map, peer, [{ ...doc, htlc: quote }], { inventoryId: 'aaaa' });
-    market.replacePeerOffers(map, peer, [{ ...doc, purchasePriceSats: 900 }], { inventoryId: 'bbbb' });
-    const [row] = market.listOffers(map);
-    assert.strictEqual(row.purchasePriceSats, 900);
-    assert.strictEqual(row.htlc, undefined, 'no current quote');
-    assert.deepStrictEqual(row.earlierQuotes.map((q) => q.settlementId), [quote.settlementId], 'the old quote stays findable');
-    market.replacePeerOffers(map, peer, [{ ...doc, purchasePriceSats: 900 }], { inventoryId: 'cccc' });
-    const [again] = market.listOffers(map);
-    assert.deepStrictEqual(again.earlierQuotes.map((q) => q.settlementId), [quote.settlementId], 'and through a later resync');
-  });
-
   it('keys a seller by its authenticated peer id across reconnects', function () {
     const map = {};
     const doc = { id: 'ab'.repeat(32), name: 'build', purchasePriceSats: 900, published: true };
@@ -153,11 +107,8 @@ describe('documentInventoryMarket', function () {
     assert.strictEqual(market.listOffers(map).length, 2, 'an address-only seller is someone else');
     assert.strictEqual(market.dropClosedSessionOffers(map, () => false), 1, 'only the address-only row goes with its session');
 
-    const quote = { settlementId: 'aa'.repeat(16), paymentAddress: 'bcrt1pquote', amountSats: 900 };
-    market.replacePeerOffers(map, { peerId: 'id1seller', peerAddress: '127.0.0.1:50777' }, [{ ...doc, htlc: quote }]);
     market.replacePeerOffers(map, { peerId: 'id1seller', peerAddress: '127.0.0.1:51000' }, [doc]);
-    const kept = market.listOffers(map).find((o) => o.peerId === 'id1seller');
-    assert.strictEqual(kept.htlc.settlementId, quote.settlementId, 'a reply without quotes keeps the outstanding quote');
+    assert.strictEqual(market.listOffers(map).find((o) => o.peerId === 'id1seller').peerAddress, '127.0.0.1:51000');
     market.replacePeerOffers(map, { peerId: 'id1seller', peerAddress: '127.0.0.1:51000' }, []);
     assert.ok(!market.listOffers(map).some((o) => o.peerId === 'id1seller'), 'an unlisted document drops its row');
 
@@ -486,36 +437,29 @@ describe('documentInventoryMarket', function () {
     assert.strictEqual(catalog[0].revision, 2);
   });
 
-  it('keeps compact inventory HTLC quotes and drops seller preimage', function () {
+  it('carries a document exchange listing and drops a retired HTLC quote', function () {
     const fileId = 'cd'.repeat(32);
     const row = market.normalizeInventoryItem({
       id: fileId,
       name: 'priced.txt',
       purchasePriceSats: 2500,
       published: true,
-      htlc: {
-        kind: 'P2TR_SCRIPT_PATH',
-        settlementId: 'ab'.repeat(16),
-        paymentAddress: 'bcrt1pxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
-        paymentHashHex: 'ef'.repeat(32),
-        amountSats: 2500,
-        amountBtc: '0.00002500',
-        bitcoinUri: 'bitcoin:bcrt1pxx?amount=0.00002500',
-        refundLockHeight: 200,
-        locktimeDeltaBlocks: 144,
-        sellerPublicKeyHex: '02' + 'aa'.repeat(32),
-        preimageHex: 'ff'.repeat(32),
-        note: 'should not be required on the offer book'
-      }
+      sealed: true,
+      exchange: 1,
+      blobTotal: 3,
+      rateSats: 834,
+      htlc: { settlementId: 'ab'.repeat(16), preimageHex: 'ff'.repeat(32) }
     }, { peerPubkey: '02' + 'bb'.repeat(32) });
-    assert.ok(row && row.htlc);
-    assert.strictEqual(row.htlc.settlementId, 'ab'.repeat(16));
-    assert.strictEqual(row.htlc.amountSats, 2500);
-    assert.strictEqual(row.htlc.kind, 'P2TR_SCRIPT_PATH');
-    assert.ok(!Object.prototype.hasOwnProperty.call(row.htlc, 'preimageHex'));
-    assert.ok(!Object.prototype.hasOwnProperty.call(row.htlc, 'note'));
-    const compact = market.compactInventoryHtlc({ settlementId: 'x', paymentAddress: '' });
-    assert.strictEqual(compact, undefined);
+    assert.ok(row);
+    assert.strictEqual(row.sealed, true);
+    assert.strictEqual(row.exchange, 1);
+    assert.strictEqual(row.blobTotal, 3);
+    assert.strictEqual(row.rateSats, 834);
+    assert.ok(!Object.prototype.hasOwnProperty.call(row, 'htlc'));
+    assert.strictEqual(market.compactInventoryHtlc, undefined);
+
+    const plain = market.normalizeInventoryItem({ id: fileId, name: 'x', purchasePriceSats: 2500, published: true, blobTotal: 3 });
+    assert.ok(!('exchange' in plain) && !('sealed' in plain), 'only a sealed exchange listing is one');
   });
 
   it('requestConnectedInventories skips throws and missing writers', function () {
@@ -536,5 +480,87 @@ describe('documentInventoryMarket', function () {
     assert.strictEqual(out.requested, 1);
     assert.deepStrictEqual(out.peers, ['127.0.0.1:9']);
     assert.strictEqual(asked.length, 2);
+  });
+
+  describe('shared offers State', function () {
+    const peer = { peerPubkey: '02' + 'aa'.repeat(32), peerAddress: '10.0.0.9:7777' };
+    const docId = 'ab'.repeat(32);
+
+    it('names each offer by its Fabric State path', function () {
+      assert.strictEqual(market.STATE_PATH, '/collections/documentoffers');
+      assert.strictEqual(market.offerStatePath('a/b~c'), '/collections/documentoffers/a~1b~0c');
+    });
+
+    it('collects RFC 6902 ops that reproduce the map change', function () {
+      const map = {};
+      market.replacePeerOffers(map, peer, [{ id: docId, name: 'x', purchasePriceSats: 5 }]);
+      const before = JSON.parse(JSON.stringify(map));
+      const patch = [];
+      market.replacePeerOffers(map, peer, [{ id: 'cd'.repeat(32), name: 'y' }], { patch });
+      const replay = JSON.parse(JSON.stringify(before));
+      for (const op of patch) {
+        const key = op.path.slice(market.STATE_PATH.length + 1).replace(/~1/g, '/').replace(/~0/g, '~');
+        if (op.op === 'remove') delete replay[key];
+        else replay[key] = op.value;
+      }
+      assert.deepStrictEqual(Object.keys(replay).sort(), Object.keys(map).sort());
+      assert.deepStrictEqual(patch.map((o) => o.op), ['remove', 'add']);
+    });
+
+    it('offersForDocument takes positional or object arguments', function () {
+      const map = {};
+      market.replacePeerOffers(map, peer, [{ id: docId, name: 'x', purchasePriceSats: 5 }]);
+      const a = market.offersForDocument(map, docId);
+      const b = market.offersForDocument({ map, documentId: docId });
+      assert.strictEqual(a.length, 1);
+      assert.deepStrictEqual(a, b);
+    });
+
+    it('remoteDocument picks the cheapest peer offer', function () {
+      const map = {};
+      market.replacePeerOffers(map, peer, [{ id: docId, name: 'x', purchasePriceSats: 50 }]);
+      market.replacePeerOffers(map, { peerPubkey: '03' + 'bb'.repeat(32) }, [{ id: docId, name: 'x', purchasePriceSats: 9 }]);
+      const out = market.remoteDocument(map, docId);
+      assert.strictEqual(out.document.purchasePriceSats, 9);
+      assert.strictEqual(out.document.local, false);
+      assert.strictEqual(market.remoteDocument(map, 'ef'.repeat(32)), null);
+    });
+
+    it('inventoryItemsFromLocal lists published local documents with blob and contract fields', function () {
+      const items = market.inventoryItemsFromLocal([
+        { id: docId, name: 'p', published: true, purchasePriceSats: 800, sealed: true, blobTotal: 2, merkleRootHex: 'ff', contractId: 'c1'.padEnd(64, '0'), revision: 2 },
+        { id: 'cd'.repeat(32), published: false },
+        { id: 'ef'.repeat(32), published: true, local: false }
+      ]);
+      assert.strictEqual(items.length, 1);
+      assert.strictEqual(items[0].rateSats, 800);
+      assert.strictEqual(items[0].blobTotal, 2);
+      assert.strictEqual(items[0].merkleRootHex, 'ff');
+      assert.strictEqual(items[0].contractId, 'c1'.padEnd(64, '0'));
+    });
+
+    it('replyInventory needs a Peer that can answer', function () {
+      assert.strictEqual(market.replyInventory(null, 'x', []), false);
+      let seen = null;
+      const peerObj = { _sendLocalInventoryDocumentsWireResponse: (o, rows, opts) => { seen = { o, rows, opts }; return true; } };
+      assert.strictEqual(market.replyInventory(peerObj, 'origin', [{ id: 1 }]), true);
+      assert.deepStrictEqual(seen, { o: 'origin', rows: [{ id: 1 }], opts: { allowEmpty: true } });
+    });
+  });
+});
+
+describe('documentInventoryMarket mergeCatalog options', function () {
+  it('adds bestPriceSats and sorts newest first with sortBy created', function () {
+    const docId = 'ab'.repeat(32);
+    const map = {};
+    market.replacePeerOffers(map, { peerPubkey: '02' + 'aa'.repeat(32) }, [{ id: docId, name: 'x', purchasePriceSats: 9 }]);
+    const rows = market.mergeCatalog([
+      { id: docId, name: 'x', purchasePriceSats: 50, created: '2026-01-01' },
+      { id: 'cd'.repeat(32), name: 'y', created: '2026-06-01' }
+    ], market.listOffers(map), { sortBy: 'created' });
+    assert.strictEqual(rows[0].id, 'cd'.repeat(32));
+    const held = rows.find((r) => r.id === docId);
+    assert.strictEqual(held.bestPeerPriceSats, 9);
+    assert.strictEqual(held.bestPriceSats, 9);
   });
 });

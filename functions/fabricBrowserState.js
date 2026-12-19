@@ -253,6 +253,8 @@ function clearFabricBrowserIdentityLocal () {
     } catch (e) {}
     try {
       w.localStorage.removeItem('fabric.identity.local');
+      // Identity Home labels and notes describe this identity's keys.
+      w.localStorage.removeItem('fabric.identity.notes');
     } catch (e) {}
     scrubFabricStateIdentitySubtree(w);
     resetFabricBrowserStateStore();

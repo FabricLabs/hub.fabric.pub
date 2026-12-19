@@ -1,66 +1,47 @@
-# Inventory P2TR HTLC — on-chain reference
+# Document exchange HTLC — on-chain reference
 
-This supplements [PAYMENTS_PROTOCOL.md](PAYMENTS_PROTOCOL.md). The Hub’s **phase 2** is off-chain file delivery after L1 funding is verified; **moving coins on-chain** (seller claim or buyer refund) is manual today.
+This supplements [PAYMENTS_PROTOCOL.md](PAYMENTS_PROTOCOL.md). A priced document is sold through a **document exchange** (`@fabric/core` `types/documentExchange`, run by the Hub's Peer). On the L1 rail the buyer pays a P2TR HTLC, and the Hub claims it on its own.
 
 ## Output structure
 
-- **Internal key (NUMS):** fixed x-only pubkey `50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0` (same as `TAPROOT_INTERNAL_NUMS` in `@fabric/core/types/policy`). Key-path spends are not used for the happy path.
+- **Internal key (NUMS):** fixed x-only pubkey `50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0` (`TAPROOT_INTERNAL_NUMS` in `@fabric/core/types/policy`). Key-path spends are not used.
 - **Script tree (two tapleaves):**
-  1. **Claim (seller):** `OP_SHA256 <32-byte hash> OP_EQUALVERIFY <seller_xonly_32> OP_CHECKSIG`
-     Witness stack order for script satisfaction: `[schnorr_sig_64_or_65, preimage_32, ...controlBlock]`.
-  2. **Refund (buyer):** `<lockheight> OP_CHECKLOCKTIMEVERIFY OP_DROP <buyer_xonly_32> OP_CHECKSIG`
-     Spending tx **nLockTime** must be ≥ `lockheight` (block height mode).
+  1. **Claim (seller):** `OP_SHA256 <32-byte hash> OP_EQUALVERIFY <seller_xonly_32> OP_CHECKSIG`.
+     Witness: `[schnorr_sig, preimage_32, claimScript, controlBlock]`.
+  2. **Refund (buyer):** `<lockheight> OP_CHECKLOCKTIMEVERIFY OP_DROP <buyer_xonly_32> OP_CHECKSIG`.
+     The spending tx's **nLockTime** must be ≥ `lockheight` (block height).
 
-Construction matches `@fabric/core/types/htlc` (`new Htlc({ network, claimPubkey, refundPubkey, paymentHash, refundLocktime })`).
+Construction is `@fabric/core/types/htlc` (`new Htlc({ network, claimPubkey, refundPubkey, paymentHash, refundLocktime })`).
 
-## Funding (buyer)
+## Terms
 
-- Prefer **`bitcoinUri`** / **`amountBtc`** from the inventory `htlc` object (BIP21). Wallets vary in Taproot URI support; fallback: paste **`paymentAddress`** and send **at least** **`amountSats`**.
-- **Fees** are not included in the invoice amount; the buyer’s wallet deducts fees from inputs.
+The seller's Peer quotes signed exchange terms: `seller` and `buyer` keys, `paymentHashHex`, `priceSats`, and `refundLocktime`. The Hub sets the refund height to the chain tip plus 144 blocks and keeps it current on each block. The secret behind `paymentHashHex` belongs to this exchange alone. The buyer gets the document re-keyed inside the exchange, so no key the Hub stores is ever revealed, and one sale tells nothing about another.
 
-## Seller claim (after buyer funded)
+## Seller side (automatic)
 
-**Priced sealed documents (Document market):** on `PublishDocument` with `purchasePriceSats > 0`, the Hub seals plaintext with a random 32-byte content key **`K`** (AES-256-GCM ciphertext-at-rest; key stored only under `documents/{id}.content-key`). The HTLC hashlock preimage is **`K`** (`paymentHash = SHA256(K)`). After `ConfirmInventoryHtlcPayment`, the seller sends ciphertext via `P2P_FILE_SEND` and reveals **`K`** to the buyer with a separate **`HTLC_KEY_REVEAL`** chat payload (never embedded in relayed file chunks). The Bridge auto-unlocks with `unlockHtlcEncryptedDocument`.
+When the buyer's Peer says its HTLC is funded (`documentExchangeFunded`, rail `htlc`), the Hub:
 
-**Legacy unsealed documents:** the preimage is **deterministic**: `SHA256` of the
-**unsigned** Fabric `DocumentPublish` envelope from
-`documentPublishEnvelopeBuffer` (AMP header with **zero signature** — never a
-Schnorr-signed gossip `toBuffer()`). See **`@fabric/core/functions/publishedDocumentEnvelope`**
-and **`documentPaymentHash.resolveDocumentContentHashHex`**. JSON-RPC
-`CreatePurchaseInvoice` / `ClaimPurchase` bind `contentHash` to `SHA256(K)` for
-sealed docs, or the envelope payment hash for legacy docs.
+1. Rebuilds the HTLC from the terms and refuses terms naming another seller key.
+2. Reads the funding output with `getrawtransaction` and checks that it pays the HTLC address at least `priceSats`, with at least one confirmation (`Htlc.claimRefusal`) and more than `Htlc.CLAIM_SAFETY_BLOCKS` before the refund lock. A notice that fails these checks is kept and checked again on each block. One that is still unconfirmed inside the margin is given up, and nothing is revealed.
+3. Takes the secret from the Peer (`documentExchangePreimage`), saves it with the claim, reveals it to the buyer (`revealDocumentExchange`), and claims the coin to a new Hub wallet address (Taproot, else segwit). The fee comes from the wallet's fee estimate and stays within the sale.
+4. Follows the claim on each block until it confirms: it rebroadcasts a dropped claim and raises the fee near the refund lock.
 
-The preimage is **sensitive** until revealed to the paying buyer (and/or on-chain in the seller claim witness). Operators can retrieve script material for external signing:
+Claims live in `stores/hub/bitcoin/exchange-claims.json`. Each one keeps its secret, because a finished exchange leaves the Peer but its coin stays on chain until claimed. Open exchanges are saved in `stores/hub/fabric/document-exchanges.json` and restored at start. The admin RPC **`ListDocumentExchanges`** lists both, without secrets or transaction hex. Funding and claim transactions are labelled `inventory_htlc` and `inventory_htlc_claim` in the wallet ledger.
 
-- **JSON-RPC (WebSocket):** `GetInventoryHtlcSellerReveal` with params `{ settlementId, adminToken }` (same admin capability as hub setup).
-  Response `type: GetInventoryHtlcSellerRevealResult` includes `preimageHex`, `claimScriptHex`, `numsInternalPubkeyHex`, `sellerPublicKeyHex`, `paymentAddress`, etc.
+Channel-rail exchanges settle through the channel book (`preimageFor`); the Hub does not offer the credit rail.
 
-**Do not** log or broadcast the preimage. Anyone with the preimage can satisfy the hash leg (in combination with a valid seller signature).
+## Buyer side
 
-Building a full Taproot script-path spend requires:
-
-- `bitcoinjs-lib` (or Bitcoin Core `converttopsbt` / wallet workflows) with **tapleaf hash**, **Merkle path**, **control block**, and **Schnorr** signature for the seller key on the sighash.
-- Reference: bitcoinjs [Taproot PSBT](https://github.com/bitcoinjs/bitcoinjs-lib/blob/master/test/psbt.spec.ts) patterns for `tapLeafScript` / `tapInternalKey`.
-
-The Hub can **broadcast the seller claim** after funding: JSON-RPC **`ClaimInventoryHtlcOnChain`** with `{ settlementId, adminToken, toAddress? (default: hub wallet new address), feeSats? }`. It builds a tapscript-path spend (same leaf as `claimScriptHex`), signs with the **hub Fabric identity** key (must match `sellerPublicKeyHex` on the settlement), and calls `sendrawtransaction`. **`GetInventoryHtlcSellerReveal`** includes `claimTxid` when set.
-
-Buyer **refund** (CLTV path) is still manual — different key material and `nLockTime`.
+The Hub buys through the market agent: `POST /services/market/agent/wants` (admin token; the agent must be enabled; refused on mainnet), or `node scripts/documents.js buy`. The agent opens the exchange, funds the HTLC, and stores the document as `documents/<sha256>.json` once every blob opens.
 
 ## Buyer refund
 
-After **chain height** ≥ `refundLockHeight` (from `htlc` / seller reveal), the buyer constructs a transaction with `nLockTime = refundLockHeight`, spends via the **refund** leaf with their key. Wallet must allow setting nLockTime and RBF as needed.
+After the chain reaches `refundLocktime`, the buyer spends through the refund leaf with its own key and `nLockTime = refundLocktime`.
 
-## Relayed inventory (multi-hop)
+## Legacy inventory HTLC settlements
 
-Listing metadata can traverse an intermediate Fabric peer: the buyer’s hub sends `RequestPeerInventory` to the **next hop** with `inventoryTarget` set to the **seller’s** Fabric id; each intermediate hub re-forwards `INVENTORY_REQUEST` until it reaches the seller. `INVENTORY_RESPONSE` is forwarded back using its `target` field (original requester’s Fabric id); the seller **always replies on the TCP session that delivered the request** (so relayed requests still get a response on the correct link).
-
-**HTLC phase 2** — After payment, the seller hub sends `P2P_FILE_SEND` chunks with `deliveryFabricId` (buyer’s Fabric id) and `fileRelayTtl` when the HTLC was negotiated over a relay (`relayReturnHop` stored server-side). Intermediaries forward chunks toward `deliveryFabricId` without storing the file; TTL (default 8, max 16) decrements per hop. Direct buyer–seller sessions omit relay fields (legacy path).
-
-Payloads for inventory HTLC settlement use **AES-256-GCM**. For **sealed** docs the hub sends ciphertext-at-rest with the seal IV in `htlcFileV1` (no second encrypt). For **legacy** docs it encrypts transit bytes with a random IV; the key is the HTLC preimage. The browser stores ciphertext until **`HTLC_KEY_REVEAL`** delivers the preimage (auto-unlock), or the operator pastes the preimage manually; it then decrypts and re-encrypts with the local identity document key as usual.
-
-**Trust** — Relays see **ciphertext** for HTLC phase 2 (and inventory metadata), but **must not** see `HTLC_KEY_REVEAL.preimageHex` in file chunks (reveal is a separate buyer-targeted message, hop-forwarded like inventory). `SendPeerFile` / non-HTLC transfers may still be plaintext. Use only with operators you accept as transport. Admin RPC `GetInventoryHtlcSellerReveal` includes `relayReturnHop` / `requesterFabricId` when present for debugging path selection.
+The earlier sale (static content key as the HTLC preimage, `ConfirmInventoryHtlcPayment`, `HTLC_KEY_REVEAL`, `ClaimInventoryHtlcOnChain`, `PayInventoryHtlc`, `RefundInventoryHtlc`) has been removed. A settlement still open from it is claimed or refunded by hand. Its record stays in `stores/hub/bitcoin/inventory-htlc.json` (seller: `preimageHex`, scripts, `fundedTxid`) and `stores/hub/bitcoin/inventory-purchases.json` (buyer: refund script and lock). Build the spend with `@fabric/core/types/htlc` (`prepareClaimPsbt` / `signClaim`, or the refund equivalents). A document sealed under that sale has no `documents/<id>.sealed` keys file, so the Hub can no longer list it at a price. Publish it again from its plaintext.
 
 ## Verification vs spend
 
-- **`ConfirmInventoryHtlcPayment`** only checks that a **confirmed or visible** transaction pays **`paymentAddress`** at least **`amountSats`** (`getrawtransaction` on seller’s `bitcoind`).
-- Separate **confirmation depth** policy is not enforced in this version.
+`VerifyBitcoinL1Payment` and `GET /services/bitcoin/transactions/:txid?address=&amountSats=` still check that a transaction pays an address. The exchange claim runs its own check (step 2 above) before revealing anything.

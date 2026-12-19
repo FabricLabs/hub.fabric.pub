@@ -12,8 +12,8 @@ let core = null;
 try {
   core = {
     fabricCanonicalJson: require('@fabric/core/functions/fabricCanonicalJson'),
-    beaconFederationSigning: require('@fabric/core/functions/beaconFederationSigning'),
-    fabricProgramManifest: require('@fabric/core/functions/fabricProgramManifest')
+    beaconFederationSigning: require('@fabric/core/types/beacon'),
+    fabricProgramManifest: require('@fabric/core/types/program')
   };
 } catch (_) {
   core = null;

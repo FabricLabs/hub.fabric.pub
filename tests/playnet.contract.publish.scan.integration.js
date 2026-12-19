@@ -19,8 +19,8 @@ const Key = require('@fabric/core/types/key');
 const Actor = require('@fabric/core/types/actor');
 
 const tac = require('../functions/trackedApplicationContracts');
-const sidechainState = require('../functions/sidechainState');
-const contractStatechains = require('../functions/contractStatechains');
+const sidechainState = require('@fabric/core/types/chain').sidechain;
+const contractStatechains = require('@fabric/core/types/contract').sidechain;
 const {
   parseVerboseBlockForSidechainSignals,
   scanBlockForSidechainSignals

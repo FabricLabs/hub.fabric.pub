@@ -92,15 +92,15 @@ describe('Hub document access', function () {
   }
 
   it('refuses document ids that would leave documents/', async function () {
-    fsStore.set('bitcoin/inventory-htlc.json', JSON.stringify({ settlements: { s: { preimageHex: 'aa'.repeat(32) } } }));
-    for (const id of ['../bitcoin/inventory-htlc', 'documents/../bitcoin/inventory-htlc', 'a/b', 'x.y']) {
+    fsStore.set('bitcoin/exchange-claims.json', JSON.stringify({ claims: { s: { preimageHex: 'aa'.repeat(32) } } }));
+    for (const id of ['../bitcoin/exchange-claims', 'documents/../bitcoin/exchange-claims', 'a/b', 'x.y']) {
       const res = await methods.GetDocument({ id });
       assert.strictEqual(res.document, null, id);
     }
   });
 
   it('names a created document by the hash of its content', async function () {
-    const res = await methods.CreateDocument({ name: 'x', contentBase64: b64('forged'), sha256: '../bitcoin/inventory-htlc' });
+    const res = await methods.CreateDocument({ name: 'x', contentBase64: b64('forged'), sha256: '../bitcoin/exchange-claims' });
     assert.strictEqual(res.status, 'error');
     const ok = await methods.CreateDocument({ name: 'x', contentBase64: b64('honest'), sha256: sha(Buffer.from('honest')) });
     assert.strictEqual(ok.document.id, sha(Buffer.from('honest')));
@@ -228,60 +228,6 @@ describe('Hub document access', function () {
     assert.ok(!ids.includes(kept));
   });
 
-  it('keeps a quiet buyer\'s quote when another peer floods inventory requests', function () {
-    hub._loadInventoryHtlcSettlements();
-    const quotes = hub._inventoryHtlcById;
-    quotes.clear();
-    const now = Date.now();
-    quotes.set('honest', { settlementId: 'honest', requesterConnection: '10.0.0.2:7777', requesterFabricId: 'id1buyer', createdAt: now - 60000 });
-    quotes.set('paid', { settlementId: 'paid', requesterConnection: '10.0.0.9:7777', requesterFabricId: 'id1flood', fundedTxid: 'aa'.repeat(32), createdAt: now - 120000 });
-    quotes.set('sold', { settlementId: 'sold', requesterConnection: '10.0.0.9:7777', requesterFabricId: 'id1flood', fundedTxid: 'bb'.repeat(32), claimTxid: 'cc'.repeat(32), createdAt: now - 180000 });
-    for (let n = 0; n < 2100; n++) {
-      quotes.set(`flood-${n}`, { settlementId: `flood-${n}`, requesterConnection: '10.0.0.9:7777', requesterFabricId: 'id1flood', createdAt: now + n });
-    }
-    for (let n = 0; n < 40; n++) {
-      quotes.set(`relayed-${n}`, { settlementId: `relayed-${n}`, relayReturnHop: '10.0.0.5:7777', requesterFabricId: 'id1buyer', createdAt: now + n });
-    }
-    hub._pruneInventoryHtlcSettlements();
-    assert.ok(quotes.has('honest'), 'the quiet buyer keeps its quote');
-    assert.ok(quotes.has('paid'), 'a funded settlement is never evicted');
-    assert.ok(quotes.has('sold'), 'a claimed sale outlives the unpaid quotes of the same peer');
-    const flood = [...quotes.keys()].filter((k) => k.startsWith('flood-'));
-    assert.strictEqual(flood.length, 512);
-    assert.ok(quotes.has('flood-2099'), 'the newest quotes stay');
-    assert.strictEqual([...quotes.keys()].filter((k) => k.startsWith('relayed-')).length, 40, 'a relayed claim of the same id is counted apart');
-    quotes.clear();
-  });
-
-  it('claims delivered sales on its own and gives up on a spent coin', async function () {
-    hub._loadInventoryHtlcSettlements();
-    const quotes = hub._inventoryHtlcById;
-    quotes.clear();
-    quotes.set('delivered', { settlementId: 'delivered', status: 'COMPLETED', fundedTxid: 'aa'.repeat(32) });
-    quotes.set('refunded', { settlementId: 'refunded', status: 'COMPLETED', fundedTxid: 'bb'.repeat(32) });
-    quotes.set('undelivered', { settlementId: 'undelivered', status: 'FUNDED_PENDING_SEND', fundedTxid: 'cc'.repeat(32) });
-    quotes.set('claimed', { settlementId: 'claimed', status: 'COMPLETED', fundedTxid: 'dd'.repeat(32), claimTxid: 'ee'.repeat(32) });
-    const tried = [];
-    const claim = hub._claimInventoryHtlcSettlement;
-    hub._claimInventoryHtlcSettlement = async ({ settlementId }) => {
-      tried.push(settlementId);
-      if (settlementId === 'refunded') return { status: 'error', message: '[-25] bad-txns-inputs-missingorspent' };
-      quotes.get(settlementId).claimTxid = 'ff'.repeat(32);
-      return { status: 'success' };
-    };
-    try {
-      await hub._claimDeliveredInventoryHtlcs();
-      assert.deepStrictEqual(tried.sort(), ['delivered', 'refunded'], 'only delivered, unclaimed sales');
-      assert.strictEqual(quotes.get('refunded').claimAbandoned, true);
-      tried.length = 0;
-      await hub._claimDeliveredInventoryHtlcs();
-      assert.deepStrictEqual(tried, [], 'nothing left to claim');
-    } finally {
-      hub._claimInventoryHtlcSettlement = claim;
-      quotes.clear();
-    }
-  });
-
   it('pages a catalog that outgrows one frame', async function () {
     const { MAX_FRAME_BYTES } = require('@fabric/core/constants');
     const items = Array.from({ length: 100 }, (_, n) => ({
@@ -289,7 +235,11 @@ describe('Hub document access', function () {
       name: `listing-${n}.bin`,
       purchasePriceSats: 900,
       published: true,
-      htlc: { paymentAddress: 'bcrt1p' + 'q'.repeat(58), scriptHex: 'ab'.repeat(500), amountSats: 900 }
+      sealed: true,
+      exchange: 1,
+      blobTotal: 3,
+      rateSats: 900,
+      description: 'x'.repeat(1000)
     }));
     const payloads = hub._inventoryResponsePayloads('documents', items, 'buyer');
     assert.ok(payloads.length > 1);
@@ -403,18 +353,14 @@ describe('Hub document access', function () {
 
   it('limits files peers push without being asked', function () {
     hub._incomingFileLog = [];
-    hub._loadInventoryPurchases();
-    hub._inventoryPurchases.set('bought', { documentId: 'wanted', status: 'PAID' });
     const MiB = 1024 * 1024;
     try {
       for (let n = 0; n < 8; n++) assert.ok(hub._admitIncomingFile(`junk${n}`, 8 * MiB, '10.0.0.66:7777'));
       assert.ok(!hub._admitIncomingFile('junk8', 8 * MiB, '10.0.0.66:40001'), 'a new port on the same host shares its budget');
-      assert.ok(hub._admitIncomingFile('wanted', 8 * MiB, '10.0.0.66:7777'), 'a file this Hub paid for always gets in');
       assert.ok(hub._admitIncomingFile('other', 8 * MiB, '10.0.0.67:7777'), 'other hosts keep theirs');
       for (let n = 0; n < 23; n++) hub._admitIncomingFile(`more${n}`, 8 * MiB, `10.0.1.${n}:7777`);
       assert.ok(!hub._admitIncomingFile('last', 8 * MiB, '10.0.2.1:7777'), 'the total is capped too');
     } finally {
-      hub._inventoryPurchases.delete('bought');
       hub._incomingFileLog = [];
     }
   });

@@ -64,8 +64,8 @@ module.exports = {
   developerDetails: 'Developer details',
   errors: {
     generic: 'Something went wrong. Try again.',
-    network: 'Could not reach this Hub. Check that it is running, then try again.',
-    adminTokenRequired: 'This needs the admin token for this Hub. Add it under Settings → Admin.',
+    network: 'Could not reach this Fabric node. Check that it is running, then try again.',
+    adminTokenRequired: 'This needs the admin token for this Fabric node. Add it under Settings → Admin.',
     withReason: (what, reason) => (reason ? `${what}: ${reason}` : what)
   }
 };

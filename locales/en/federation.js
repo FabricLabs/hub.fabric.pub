@@ -4,7 +4,7 @@ const { plural, sats } = require('./common');
 
 const POLICY_SOURCES = {
   env: 'Set by the server (overrides this page)',
-  persisted: 'Saved on this Hub',
+  persisted: 'Saved on this Fabric node',
   default: 'Default (nothing saved yet)'
 };
 
@@ -23,7 +23,7 @@ module.exports = {
     settings: 'Settings',
     mOfN: (m, n) => `${m} of ${n}`,
     policySource: (source) => POLICY_SOURCES[source] || source,
-    cadence: (minutes) => `On regtest this Hub records an epoch about every ${minutes} minutes. On mainnet, testnet, and signet it records one for each new Bitcoin block.`,
+    cadence: (minutes) => `On regtest this Fabric node records an epoch about every ${minutes} minutes. On mainnet, testnet, and signet it records one for each new Bitcoin block.`,
     links: {
       statechain: 'Statechain',
       beaconFederation: 'Beacon Federation',
@@ -45,26 +45,26 @@ module.exports = {
   beaconFederationHome: {
     title: 'Beacon Federation',
     intro: [
-      'The Beacon is this Hub’s timekeeper. It records a checkpoint, called an epoch, for a specific Bitcoin block.',
+      'The Beacon is this Fabric node’s timekeeper. It records a checkpoint, called an epoch, for a specific Bitcoin block.',
       'A Federation is a fixed group of signers who share control. The threshold is how many of them must sign before an action counts, for example 2 of 3.',
-      'The Beacon Federation is the group of Hub operators who run the same program. Each sees the same Bitcoin blocks, computes the same epoch, and signs it. Once enough of them have signed, the epoch is sealed.'
+      'The Beacon Federation is the group of Fabric node operators who run the same program. Each sees the same Bitcoin blocks, computes the same epoch, and signs it. Once enough of them have signed, the epoch is sealed.'
     ],
     proofTitle: 'What each epoch proves',
     proof: [
-      'Each epoch names a Bitcoin block by height and hash, and records a digest of the application contracts this Hub has accepted, plus the sidechain state when there is one.',
-      'The Hub keeps its epochs in order on disk, so you can check every one against your own Bitcoin node without trusting other peers.',
-      'Anyone with the same epoch, validator keys, and threshold can re-check the signatures and confirm they match what the Hub accepted.'
+      'Each epoch names a Bitcoin block by height and hash, and records a digest of the application contracts this Fabric node has accepted, plus the sidechain state when there is one.',
+      'The Fabric node keeps its epochs in order on disk, so you can check every one against your own Bitcoin node without trusting other peers.',
+      'Anyone with the same epoch, validator keys, and threshold can re-check the signatures and confirm they match what the Fabric node accepted.'
     ],
     scopeTitle: 'What the Federation does not cover',
-    scope: 'Execution contracts and the Federation vault are separate. Execution contracts are checked by their own run record and optional Bitcoin anchor, not by Federation signatures. The vault holds bitcoin on chain, and validators co-sign spends from it outside the Hub.',
+    scope: 'Execution contracts and the Federation vault are separate. Execution contracts are checked by their own run record and optional Bitcoin anchor, not by Federation signatures. The vault holds bitcoin on chain, and validators co-sign spends from it outside the Fabric node.',
     vaultTitle: 'Federation vault (Taproot)',
     vault: [
       'The vault is a Taproot address on Bitcoin controlled by the Federation. Anyone can send bitcoin to it.',
-      'The Hub derives the address from the sorted validator keys and the threshold, so every operator gets the same address. It can only be spent when enough validators sign together.',
+      'The Fabric node derives the address from the sorted validator keys and the threshold, so every operator gets the same address. It can only be spent when enough validators sign together.',
       'To withdraw, an operator with the admin token builds an unsigned PSBT from the funding transaction. Each validator signs it until the threshold is met, then it is broadcast.'
     ],
     maturity: (blocks) => `By default a deposit counts as mature after ${blocks} confirmations (about a day on mainnet) before withdrawals are planned.`,
-    policyTitle: 'This Hub’s policy',
+    policyTitle: 'This Fabric node’s policy',
     checklistTitle: 'Operator checklist',
     checklist: {
       configure: 'Set the validator keys and threshold.',
@@ -76,7 +76,7 @@ module.exports = {
       contracts: 'Accept incoming contract offers in the list above so the next epoch includes them.',
       seeAlso: 'See also:'
     },
-    endpointsTitle: 'Hub endpoints (JSON)',
+    endpointsTitle: 'Fabric node endpoints (JSON)',
     furtherReading: 'Further reading:',
     designDoc: 'Beacon and sidechain design',
     indexDoc: 'Sidechain and execution index',
@@ -91,13 +91,13 @@ module.exports = {
 
   beaconAdminPanel: {
     title: 'Beacon',
-    intro: 'The Beacon is this Hub’s timekeeper. It records checkpoints, called epochs, each tied to a Bitcoin block: the block height and hash, plus a digest of the Hub’s shared state.',
+    intro: 'The Beacon is this Fabric node’s timekeeper. It records checkpoints, called epochs, each tied to a Bitcoin block: the block height and hash, plus a digest of the Fabric node’s shared state.',
     federation: 'When a Federation is set up, its members co-sign each epoch. The Beacon Federation page shows the on-chain vault and how to withdraw from it.',
     verify: 'To check an epoch, compare its block height and hash with your own Bitcoin node.',
     maturity: (blocks) => `Vault deposit policy: deposits wait ${blocks} blocks before they can be withdrawn.`,
     loading: 'Loading Beacon status…',
     loadErrorTitle: 'Could not load Beacon status',
-    loadErrorHint: 'Check that Bitcoin is running on this Hub, then reload the page.',
+    loadErrorHint: 'Check that Bitcoin is running on this Fabric node, then reload the page.',
     statusTitle: 'Live status',
     network: 'Network:',
     networkUnknown: 'Unknown',
@@ -105,7 +105,7 @@ module.exports = {
     cadenceRegtest: (minutes) => `About every ${minutes} minutes (regtest timer)`,
     cadenceBlocks: 'Each new Bitcoin block',
     clock: 'Epochs recorded:',
-    balance: 'Hub wallet balance:',
+    balance: 'Fabric node wallet balance:',
     noBeacon: 'Beacon status is not available. Bitcoin may be off or still starting.',
     openFederation: 'Open Beacon Federation',
     openStatechain: 'Open Statechain',
@@ -114,31 +114,31 @@ module.exports = {
   },
 
   distributedFederationPanel: {
-    title: 'Federation policy for this Hub',
+    title: 'Federation policy for this Fabric node',
     loading: 'Loading the Federation policy…',
-    loadError: (reason) => `Could not load the Federation policy: ${reason}. Check that the Hub is running, then reload the page.`,
+    loadError: (reason) => `Could not load the Federation policy: ${reason}. Check that the Fabric node is running, then reload the page.`,
     partial: (reason) => `Some details could not be loaded: ${reason}.`,
     witnessNone: 'No epochs have been recorded yet, so there are no signatures to check.',
     witnessSigned: (n) => `The latest epoch is signed by the Federation (${plural(n, 'signature')}).`,
-    witnessUnsigned: 'The latest epoch has no Federation signatures. This is expected when no validators are set, or when this Hub is not one of them.',
+    witnessUnsigned: 'The latest epoch has no Federation signatures. This is expected when no validators are set, or when this Fabric node is not one of them.',
     active: (m, n) => `Federation active: ${m} of ${n} validators must sign.`,
     schemeBls: 'Signatures use BLS, each tied to one validator’s key.',
     schemeSchnorr: 'Signatures use Schnorr over the validators’ keys.',
-    activeEffect: 'Sidechain changes need validator signatures; the admin token alone is not enough. New epochs carry this Hub’s signature when it is a validator, and stored epochs are re-checked when the Hub starts.',
-    inactive: 'No Federation is set up. Sidechain changes need the admin token. Epochs are still tied to Bitcoin and signed by this Hub, but carry no Federation signatures until validators and a threshold are set.',
-    hubId: 'This Hub’s Fabric ID:',
+    activeEffect: 'Sidechain changes need validator signatures; the admin token alone is not enough. New epochs carry this Fabric node’s signature when it is a validator, and stored epochs are re-checked when the Fabric node starts.',
+    inactive: 'No Federation is set up. Sidechain changes need the admin token. Epochs are still tied to Bitcoin and signed by this Fabric node, but carry no Federation signatures until validators and a threshold are set.',
+    hubId: 'This Fabric node’s ID:',
     hubIdInactiveHint: 'Add this key to the validator list when you set up the Federation.',
-    copyHubId: 'Copy this Hub’s Fabric ID',
-    inSet: 'This Hub is a validator, so it signs new epochs.',
-    notInSet: 'This Hub is not a validator, so it does not sign epochs. Add its Fabric ID to the validator list to include it.',
+    copyHubId: 'Copy this Fabric node’s ID',
+    inSet: 'This Fabric node is a validator, so it signs new epochs.',
+    notInSet: 'This Fabric node is not a validator, so it does not sign epochs. Add its Fabric ID to the validator list to include it.',
     scope: 'Execution contracts are paid for and checked separately, with a Bitcoin invoice and a run record. They do not use Federation signatures.',
     vault: 'Federation vault (Taproot):',
     maturity: (blocks) => `Deposits count as mature after ${blocks} confirmations.`,
-    withdraw: 'Withdrawals are built as PSBTs and co-signed by the validators outside the Hub. Automatic peg-outs are not available yet.',
+    withdraw: 'Withdrawals are built as PSBTs and co-signed by the validators outside the Fabric node. Automatic peg-outs are not available yet.',
     vaultNoValidators: 'Add validator keys to get a Taproot vault address.',
     developer: [
       'SubmitSidechainStatePatch needs a federationWitness over signingStringForSidechainStatePatch when validators are set (the admin token does not bypass it). Validators come from FABRIC_DISTRIBUTED_FEDERATION_VALIDATORS or settings.distributed.federation.validators.',
-      'The Beacon adds federationWitness to new epochs when the Hub key is in the set; stored epochs are re-checked with verifyFederationWitnessOnMessage at startup.',
+      'The Beacon adds federationWitness to new epochs when the Fabric node key is in the set; stored epochs are re-checked with verifyFederationWitnessOnMessage at startup.',
       'Execution runs emit FabricProgramRun digests (programHash + runCommitmentHex) plus legacy executionRunCommitmentHex.',
       'Withdraw with PrepareFederationVaultWithdrawalPsbt on POST /services/rpc (admin token): pass a tip-bound withdrawalRequest (with amountSats) and fundedTxHex; when the threshold is 2 or more, also pass withdrawalWitnesses. Propose burns with ProposeFederationPegOut; credit deposits with CreateFederationPegInCredit. Explicit-amount reserve (F0) is shipped; destination lock and the automatic peg watcher (F1–F2) are not, so digests are not peg-out authority.'
     ],
@@ -157,8 +157,8 @@ module.exports = {
       whoHelp: 'Paste each signer’s public key, one per row',
       howMany: 'How many agree',
       howManyHelp: 'Choose the threshold, for example 2 of 3',
-      save: 'Save on this Hub',
-      saveHelp: 'The admin token applies the policy to this Hub'
+      save: 'Save on this Fabric node',
+      saveHelp: 'The admin token applies the policy to this Fabric node'
     },
     intro: 'A Federation is a group of signers who share control: an action needs the threshold, a set number of their signatures (for example 2 of 3). Each signer shares a public key that starts with 02 or 03. It is not a secret.',
     envOverride: 'A validator list set on the server overrides what you save here.',
@@ -167,13 +167,13 @@ module.exports = {
     openFullHint: '(wider layout, same controls)',
     alertsTitle: 'Notifications and activity',
     alertsNotifications: 'lists wallet and Payjoin alerts, the same as the bell.',
-    alertsActivityBefore: 'Federation group chat, the full Hub message log, and Bitcoin blocks are in the',
+    alertsActivityBefore: 'Federation group chat, the full Fabric node message log, and Bitcoin blocks are in the',
     alertsActivityLink: 'activity log',
-    policyTitle: 'Multisig policy for this Hub',
-    policyBody: 'After you save, this Hub uses these signers for sidechain updates, Beacon checkpoints, and the Federation vault address. Signers keep their private keys elsewhere and only share public keys here.',
+    policyTitle: 'Multisig policy for this Fabric node',
+    policyBody: 'After you save, this Fabric node uses these signers for sidechain updates, Beacon checkpoints, and the Federation vault address. Signers keep their private keys elsewhere and only share public keys here.',
     policyVaultBefore: 'To pay from the vault, build a PSBT under',
     policyVaultLink: 'Wallet → Federation multisig',
-    policyVaultAfter: 'Hub wallet sends can also carry your spending criteria in their memo.',
+    policyVaultAfter: 'Fabric node wallet sends can also carry your spending criteria in their memo.',
     policyPeersBefore: 'When you are ready to coordinate, invite signers from',
     loadErrorTitle: 'Could not load the Federation policy',
     saveErrorTitle: 'Could not save the policy',
@@ -183,11 +183,11 @@ module.exports = {
     needValidator: 'Add at least one validator public key.',
     invalidKey: 'Each validator key must be 66 hex characters starting with 02 or 03.',
     invalidCount: (n) => `${plural(n, 'key')} ${n === 1 ? 'is' : 'are'} not a valid public key (02 or 03 followed by 64 hex characters).`,
-    hubIdMissing: 'The Hub did not report its Fabric ID. Reload the page and try again.',
-    hubIdInvalid: 'The Hub’s Fabric ID is not a valid public key.',
-    hubIdAdded: 'Added this Hub’s public key to the validators.',
-    includeHub: 'Include this Hub’s key',
-    reload: 'Reload from Hub',
+    hubIdMissing: 'The Fabric node did not report its Fabric ID. Reload the page and try again.',
+    hubIdInvalid: 'The Fabric node’s ID is not a valid public key.',
+    hubIdAdded: 'Added this Fabric node’s public key to the validators.',
+    includeHub: 'Include this Fabric node’s key',
+    reload: 'Reload from Fabric node',
     collabTitle: 'Collaboration group (same signers)',
     collabBefore: 'Copy these validators into a',
     collabAfter: 'group so invitations, previews, and the vault use one list and threshold.',
@@ -216,9 +216,9 @@ module.exports = {
     registryDocument: (path) => `Registry document: ${path}`,
     reference: {
       title: 'Reference federations',
-      intro: 'Public federations shown for comparison. They are read-only and do not change this Hub’s policy.',
+      intro: 'Public federations shown for comparison. They are read-only and do not change this Fabric node’s policy.',
       region: (name) => `${name} reference`,
-      thisHub: 'this Hub',
+      thisHub: 'this Fabric node',
       website: (name) => `${name} website`,
       members: (name) => `${name} members`,
       descriptions: {
@@ -250,7 +250,7 @@ module.exports = {
     peerSelect: 'Select a peer…',
     peerAll: 'All connected Fabric peers',
     publish: 'Send invite',
-    notReady: 'The Hub connection is not ready yet. Wait a moment, then try again.',
+    notReady: 'The Fabric node connection is not ready yet. Wait a moment, then try again.',
     keyUnreadable: 'Could not read a public key from this identity.',
     keyListed: 'Your public key is already in the list.',
     keyAdded: 'Added your public key as a validator.',
@@ -264,7 +264,7 @@ module.exports = {
 
   inviteModal: {
     title: 'Federation invite',
-    intro: 'Another Hub invited you to join its Federation, a group of signers who share control of sidechain updates and Beacon epochs. Check every detail below. Accepting sends your public key to the inviting Hub.',
+    intro: 'Another Fabric node invited you to join its Federation, a group of signers who share control of sidechain updates and Beacon epochs. Check every detail below. Accepting sends your public key to the inviting Fabric node.',
     contract: 'Related execution contract:',
     contractLink: 'View contract',
     spendingTitle: 'Spending limit',
@@ -293,7 +293,7 @@ module.exports = {
   spendingCriteria: {
     toggleCompact: 'Show spending criteria draft (saved in this browser)',
     toggle: 'Write spending criteria (optional, saved in this browser only)',
-    info: 'The Hub does not enforce this text. When you mark a Hub wallet send as a Federation payment, this text is added to its memo, so your group sees the same intent.',
+    info: 'The Fabric node does not enforce this text. When you mark a Fabric node wallet send as a Federation payment, this text is added to its memo, so your group sees the same intent.',
     label: 'Spending criteria (plain language)',
     placeholder: 'Examples:\n“Any spend over 1,000,000 sats needs 2 approvals within 48 hours.”\n“Treasury pays only through the Federation vault.”\n“The emergency key is held by the operations lead.”',
     save: 'Save draft',
@@ -302,15 +302,15 @@ module.exports = {
 
   walletMultisig: {
     title: 'Shared wallet (Federation multisig)',
-    intro: 'This Hub can hold a shared Taproot vault that several signers control together. It is separate from the Hub wallet used for quick sends below. Spending from the vault needs a PSBT that enough signers approve outside the Hub before it is broadcast.',
+    intro: 'This Fabric node can hold a shared Taproot vault that several signers control together. It is separate from the Fabric node wallet used for quick sends below. Spending from the vault needs a PSBT that enough signers approve outside the Fabric node before it is broadcast.',
     loadError: (reason) => `Could not load the Federation policy: ${reason}`,
-    configuredTitle: 'Federation is set up on this Hub',
+    configuredTitle: 'Federation is set up on this Fabric node',
     policy: 'Policy:',
     signers: (m, n) => `${m} of ${n} signers`,
     manifestSame: 'The distributed manifest lists the same signers.',
     noneTitle: 'No Federation yet',
     noneBefore: 'Add signer keys and a threshold on the',
-    noneAfter: 'page. After you save, this Hub derives the vault address for deposits.',
+    noneAfter: 'page. After you save, this Fabric node derives the vault address for deposits.',
     vault: 'Federation vault (deposit here):',
     copyVault: 'Copy vault address',
     noValidators: 'Add validators to show the vault address.',
@@ -322,27 +322,27 @@ module.exports = {
     openFederations: 'Open Federations',
     walletActivity: 'Go to wallet activity',
     collabError: (reason) => `Could not load Collaboration groups: ${reason}`,
-    collabCount: (n) => `Collaboration: ${plural(n, 'group')} on this Hub.`,
+    collabCount: (n) => `Collaboration: ${plural(n, 'group')} on this Fabric node.`,
     collabOpen: 'Open Collaboration',
     collabHint: 'Use “Save signers to Collaboration group” on the Federations page to keep a group in step with these signers.',
     noToken: 'Add the admin token under Settings → Admin to see Collaboration groups here and to build withdrawal PSBTs.',
-    record: 'Mark Hub wallet sends below as Federation payments (adds your spending criteria to the memo)',
+    record: 'Mark Fabric node wallet sends below as Federation payments (adds your spending criteria to the memo)',
     memoPreview: 'Memo will include:',
     memoEmpty: 'Turn on the spending criteria draft above and save some text to add it to the memo.',
-    namedTitle: 'Shared vaults with other Hubs',
-    namedIntro: 'Federations you created or joined with other Hubs have their own vaults. Deposit and withdraw from them on the Federations page.',
-    namedNone: 'This Hub is not in a federation with other Hubs yet.'
+    namedTitle: 'Shared vaults with other Fabric nodes',
+    namedIntro: 'Federations you created or joined with other Fabric nodes have their own vaults. Deposit and withdraw from them on the Federations page.',
+    namedNone: 'This Fabric node is not in a federation with other Fabric nodes yet.'
   },
 
   named: {
-    title: 'Federations with other Hubs',
-    intro: 'Each federation is a shared Bitcoin vault that several Hubs control together. Every member sees the same vault address, and spending needs the agreed number of Hubs to approve.',
+    title: 'Federations with other Fabric nodes',
+    intro: 'Each federation is a shared Bitcoin vault that several Fabric nodes control together. Every member sees the same vault address, and spending needs the agreed number of Fabric nodes to approve.',
     needToken: 'Add the admin token under Settings → Admin to create, join, and use federations.',
     loading: 'Loading federations…',
     loadFailed: (reason) => `Could not load federations: ${reason}`,
-    none: 'No federations yet. Create one below, or accept an invite from another Hub.',
-    thisHub: 'This Hub',
-    thisHubKey: (pk) => `This Hub signs with ${pk}`,
+    none: 'No federations yet. Create one below, or accept an invite from another Fabric node.',
+    thisHub: 'This Fabric node',
+    thisHubKey: (pk) => `This Fabric node signs with ${pk}`,
     status: {
       pending: 'Waiting for members',
       active: 'Active',
@@ -355,7 +355,7 @@ module.exports = {
     },
     publisher: 'Created this federation',
     imported: 'Imported from the saved signer list',
-    policy: (m, n) => `${m} of ${n} Hubs must approve a withdrawal`,
+    policy: (m, n) => `${m} of ${n} Fabric nodes must approve a withdrawal`,
     vault: 'Vault address',
     copy: 'Copy',
     copied: 'Copied',
@@ -367,13 +367,13 @@ module.exports = {
     resent: 'Sent again. Members that were offline receive it once they reconnect.',
     create: {
       title: 'Create a federation',
-      help: 'This Hub is always a member. Add the other Hubs by their address (the Hub checks their signed identity) or paste a Hub key.',
+      help: 'This Fabric node is always a member. Add the other Fabric nodes by their address (the Fabric node checks their signed identity) or paste a Fabric node key.',
       name: 'Name',
       namePlaceholder: 'For example Launch federation',
-      addByUrl: 'Hub address',
+      addByUrl: 'Fabric node address',
       addByUrlPlaceholder: 'https://hub.example.com',
-      addHub: 'Add Hub',
-      addByKey: 'Or a Hub key',
+      addHub: 'Add Fabric node',
+      addByKey: 'Or a Fabric node key',
       addByKeyPlaceholder: '02… or 03… (66 hex characters)',
       addKey: 'Add key',
       verified: (alias) => alias ? `Verified: ${alias}` : 'Verified',
@@ -381,18 +381,18 @@ module.exports = {
       remove: 'Remove',
       members: 'Members',
       threshold: 'Approvals needed',
-      thresholdHelp: (n) => `Out of ${n} Hubs. Two or more for a shared vault.`,
+      thresholdHelp: (n) => `Out of ${n} Fabric nodes. Two or more for a shared vault.`,
       submit: 'Create and send invites',
-      created: 'Federation created. The other Hubs see an invite to accept.',
-      needMember: 'Add at least one other Hub.',
-      invalidKey: 'That is not a Hub key (66 hex characters starting with 02 or 03).',
-      duplicate: 'That Hub is already in the list.',
-      isSelf: 'That is this Hub. It is always included.'
+      created: 'Federation created. The other Fabric nodes see an invite to accept.',
+      needMember: 'Add at least one other Fabric node.',
+      invalidKey: 'That is not a Fabric node key (66 hex characters starting with 02 or 03).',
+      duplicate: 'That Fabric node is already in the list.',
+      isSelf: 'That is this Fabric node. It is always included.'
     },
     invites: {
       title: 'Federation invites',
       none: 'No invites waiting.',
-      body: (name, m, n) => `${name}: ${m} of ${n} Hubs`,
+      body: (name, m, n) => `${name}: ${m} of ${n} Fabric nodes`,
       from: (who) => `From ${who}`,
       accept: 'Accept',
       decline: 'Decline',
@@ -400,15 +400,15 @@ module.exports = {
       declined: 'Declined.'
     },
     wallet: {
-      title: 'Hub wallet',
+      title: 'Fabric node wallet',
       address: 'Receive address',
       available: (amount) => `Available: ${amount}`,
       pending: (amount) => `Unconfirmed: ${amount}`,
       immature: (amount) => `Immature (mined, not spendable yet): ${amount}`,
-      failed: (reason) => `Could not read the Hub wallet: ${reason}`
+      failed: (reason) => `Could not read the Fabric node wallet: ${reason}`
     },
     deposit: {
-      title: 'Deposit from the Hub wallet',
+      title: 'Deposit from the Fabric node wallet',
       amount: 'Amount (sats)',
       feeRate: 'Fee rate (sat/vB)',
       submit: 'Deposit',
@@ -417,7 +417,7 @@ module.exports = {
     },
     withdraw: {
       title: 'Withdraw',
-      help: (m) => `This Hub signs first. The withdrawal is sent when ${m} Hubs in total have approved it.`,
+      help: (m) => `This Fabric node signs first. The withdrawal is sent when ${m} Fabric nodes in total have approved it.`,
       destination: 'Pay to address',
       amount: 'Amount (sats)',
       feeRate: 'Fee rate (sat/vB)',
@@ -449,16 +449,16 @@ module.exports = {
 
   yours: {
     title: 'Your federations',
-    intro: 'Federations whose vault your cosigner key helps control. Only the signers of a federation, and this Hub’s operator, can see it here.',
+    intro: 'Federations whose vault your cosigner key helps control. Only the signers of a federation, and this Fabric node’s operator, can see it here.',
     loading: 'Loading your federations…',
     loadFailed: (reason) => `Could not load your federations: ${reason}`,
-    none: 'Your cosigner key is not a signer of any federation this Hub knows.',
+    none: 'Your cosigner key is not a signer of any federation this Fabric node knows.',
     signedOut: 'Sign in with Passport to see the federations you sign for.',
-    needCosigner: 'Your sign-in did not share your cosigner key, so the Hub cannot tell which federations are yours.',
+    needCosigner: 'Your sign-in did not share your cosigner key, so the Fabric node cannot tell which federations are yours.',
     showMine: 'Show federations I sign for',
     signingIn: 'Waiting for Passport…',
     passportMissing: 'Passport is not installed in this browser.',
-    passportOutdated: 'Update Passport to sign in to this Hub.',
+    passportOutdated: 'Update Passport to sign in to this Fabric node.',
     signInFailed: (reason) => `Passport sign-in failed${reason ? `: ${reason}` : ''}`,
     purpose: 'See the federations you sign for',
     stillNoCosigner: 'Passport signed you in but did not share a cosigner key. Allow it in Passport and try again.',
@@ -470,10 +470,10 @@ module.exports = {
     waitingTitle: 'Waiting for members',
     readyTitle: 'Shared wallet',
     declinedTitle: 'A member declined',
-    relayedTitle: 'Relayed by this Hub',
+    relayedTitle: 'Relayed by this Fabric node',
     waitingBody: (joined, n) => `${joined} of ${n} members have joined. Deposits and payments stay closed until every member has joined.`,
     declinedBody: 'A member declined, so this wallet will not open.',
-    relayedBody: 'This Hub is not a member. It passes messages along. The address is still the one every member derives from the contract.',
+    relayedBody: 'This Fabric node is not a member. It passes messages along. The address is still the one every member derives from the contract.',
     derived: 'Every member runs this federation contract and gets this same vault address.',
     receive: 'Receive',
     address: 'Vault address',
@@ -493,17 +493,17 @@ module.exports = {
   page: {
     back: 'All federations',
     loading: 'Loading federation…',
-    notFound: 'This Hub has no federation by that id that you can see. Only its signers and this Hub’s operator can open it.',
+    notFound: 'This Fabric node has no federation by that id that you can see. Only its signers and this Fabric node’s operator can open it.',
     loadFailed: (reason) => `Could not load this federation: ${reason}`,
     titleFallback: (id) => `Federation ${id}`,
     id: 'Federation id',
     network: 'Network',
     policy: 'Approvals needed',
     status: 'Status',
-    relayed: 'Relayed by this Hub',
-    relayedHelp: 'This Hub is not a member. It passes this federation’s messages along and shows its vault.',
+    relayed: 'Relayed by this Fabric node',
+    relayedHelp: 'This Fabric node is not a member. It passes this federation’s messages along and shows its vault.',
     viewer: {
-      operator: 'You are this Hub’s operator.',
+      operator: 'You are this Fabric node’s operator.',
       member: 'You are one of the signers.'
     },
     copy: 'Copy',
@@ -512,7 +512,7 @@ module.exports = {
       signer: 'Signer',
       status: 'Status',
       you: 'You',
-      hub: 'This Hub',
+      hub: 'This Fabric node',
       publisher: 'Created it',
       unknownStatus: '—'
     },
@@ -535,7 +535,7 @@ module.exports = {
       row: (amount, to) => `${amount} to ${to}`,
       progress: (text) => `${text} signatures`,
       youSigned: 'You signed',
-      yourTurn: 'Waiting for your signature. Sign it from a linked signer. The request is in this Hub’s mailbox.',
+      yourTurn: 'Waiting for your signature. Sign it from a linked signer. The request is in this Fabric node’s mailbox.',
       requestedBy: (who) => `Requested by ${who}`,
       fee: (amount) => `Fee ${amount}`
     },
@@ -545,7 +545,7 @@ module.exports = {
     },
     messages: {
       title: 'Messages',
-      help: 'Signed messages for this federation that passed through this Hub’s mailbox, oldest first.',
+      help: 'Signed messages for this federation that passed through this Fabric node’s mailbox, oldest first.',
       none: 'No messages in the mailbox.',
       open: 'Open',
       copyFabric: 'Copy fabric: link',
@@ -557,12 +557,12 @@ module.exports = {
     },
     membership: {
       addTitle: 'Add a signer',
-      addHelp: 'Adds one Hub key and opens a new vault. The previous vault stays spendable by the previous signers.',
+      addHelp: 'Adds one Fabric node key and opens a new vault. The previous vault stays spendable by the previous signers.',
       addKey: 'Signer pubkey',
       addSubmit: 'Add signer',
       added: 'Signer added. The other members are told.',
       removeTitle: 'Remove a signer',
-      removeHelp: 'Removes one Hub key. An n-of-n vault still needs that signer to spend what it already holds.',
+      removeHelp: 'Removes one Fabric node key. An n-of-n vault still needs that signer to spend what it already holds.',
       removeKey: 'Signer to remove',
       removeSubmit: 'Remove signer',
       removed: 'Signer removed. The other members are told.'
@@ -571,7 +571,7 @@ module.exports = {
 
   sidechainHome: {
     title: 'Statechain',
-    intro: 'The statechain is this Hub’s shared sidechain state: one JSON document that operators change with patches. Each Beacon epoch seals a digest of it, so every change can be checked against Bitcoin.',
+    intro: 'The statechain is this Fabric node’s shared sidechain state: one JSON document that operators change with patches. Each Beacon epoch seals a digest of it, so every change can be checked against Bitcoin.',
     shortcutsLabel: 'Related pages',
     shortcuts: {
       contracts: 'Contracts',
@@ -596,7 +596,7 @@ module.exports = {
       snapshots: 'Could not load snapshots'
     },
     developer: [
-      'The document is stored at sidechain/STATE and recovered from SNAPSHOTS plus JOURNAL. LAN nodes use the same Hub origin (for example http://192.168.50.5:8080).'
+      'The document is stored at sidechain/STATE and recovered from SNAPSHOTS plus JOURNAL. LAN nodes use the same Fabric node origin (for example http://192.168.50.5:8080).'
     ],
     status: {
       title: 'Current status',
@@ -612,22 +612,22 @@ module.exports = {
       none: 'The last epoch has no sidechain digest yet. The Beacon may be idle, or no epochs have been recorded.',
       last: (digest) => `Last sealed digest: ${digest}`,
       match: 'The current state matches the last sealed epoch.',
-      differs: 'The current state differs from the last sealed epoch. A patch may be waiting for the next epoch, or the Hub is still catching up after a chain reorganization.'
+      differs: 'The current state differs from the last sealed epoch. A patch may be waiting for the next epoch, or the Fabric node is still catching up after a chain reorganization.'
     },
     policy: {
       title: 'Allowed patch paths',
       body: 'Operators can limit which parts of the sidechain document patches may change. With no limits, any part can change, but every patch still needs the admin token or Federation signatures.',
       none: 'No path limits are set. Patches only need authorization.',
-      developer: 'Source: sidechainPolicy on the distributed manifest (Hub settings or environment). Paths are RFC 6902 paths under content.'
+      developer: 'Source: sidechainPolicy on the distributed manifest (Fabric node settings or environment). Paths are RFC 6902 paths under content.'
     },
     epoch: {
       title: 'Latest Beacon epoch',
-      body: 'A summary from the Hub, not the full sealed message. Compare the block height and hash with your own Bitcoin node. The Federation panel above explains how signatures are checked.',
+      body: 'A summary from the Fabric node, not the full sealed message. Compare the block height and hash with your own Bitcoin node. The Federation panel above explains how signatures are checked.',
       empty: 'No epochs recorded yet.'
     },
     snapshots: {
       title: 'Sealed snapshots',
-      body: 'A full copy of the sidechain state is saved at each epoch, so the Hub can rewind after a chain reorganization. Only digests are shown.',
+      body: 'A full copy of the sidechain state is saved at each epoch, so the Fabric node can rewind after a chain reorganization. Only digests are shown.',
       beaconClock: 'Beacon clock',
       sidechainClock: 'Sidechain clock',
       digest: 'State digest',
@@ -635,7 +635,7 @@ module.exports = {
     },
     journal: {
       title: 'Patch history',
-      body: 'Every accepted patch, in order. A patch is sealed once an epoch includes it; unsealed patches are replayed when the Hub restarts.',
+      body: 'Every accepted patch, in order. A patch is sealed once an epoch includes it; unsealed patches are replayed when the Fabric node restarts.',
       showing: (n, total) => `Showing ${n} of ${total}.`,
       seq: 'Sequence',
       clock: 'Clock',
@@ -650,7 +650,7 @@ module.exports = {
       title: 'Current sidechain document',
       show: 'Show full JSON',
       hide: 'Hide full JSON',
-      loadFailed: 'Could not load the sidechain state. Check that the Hub is running and you are logged in, then refresh.',
+      loadFailed: 'Could not load the sidechain state. Check that the Fabric node is running and you are logged in, then refresh.',
       hidden: 'The full document is hidden. The clock and digest are under Current status above.'
     },
     patch: {
@@ -658,7 +658,7 @@ module.exports = {
       intro: 'A patch is a list of JSON Patch (RFC 6902) operations on the sidechain document. It must be based on the current clock.',
       auth: 'Without validators, the admin token from Settings authorizes patches. With validators, a patch also needs Federation signatures; the Federation panel above shows which applies.',
       witnessLegend: 'Federation signatures',
-      witnessIntro: 'Optional when this Hub has no validators, required when it does. The same signatures are used for every sidechain action on this page, including the document offer steps below.',
+      witnessIntro: 'Optional when this Fabric node has no validators, required when it does. The same signatures are used for every sidechain action on this page, including the document offer steps below.',
       witnessLabel: 'Federation signatures (JSON)',
       witnessExample: 'Example: {"version":1,"signatures":{"03…":"<schnorr sig hex>"}}',
       operationsLegend: 'Patch',
@@ -671,7 +671,7 @@ module.exports = {
       intro: 'Pay someone to deliver a document, with the reward held in a Bitcoin escrow until they do.',
       how: 'The initiator locks the reward in an escrow address. After delivery, the initiator publishes a secret (the preimage) on the sidechain, and the deliverer uses it to claim the reward. If nothing is delivered, the initiator can take the reward back after the refund height.',
       auth: 'These steps use the same Federation signatures and admin token as Apply a patch.',
-      broadcast: 'On regtest anyone can broadcast the final transaction. On other networks broadcasting needs the admin token, unless the Hub allows public broadcasts.',
+      broadcast: 'On regtest anyone can broadcast the final transaction. On other networks broadcasting needs the admin token, unless the Fabric node allows public broadcasts.',
       developer: 'Escrow matches the inventory HTLC: a single SHA-256 preimage gives paymentHashHex in the script; the deliverer claims with preimage + Schnorr once revealedPreimageHex is on the sidechain; the initiator refunds after refundLockHeight (CLTV). Broadcast uses BroadcastSignedTransaction; public broadcast is settings.bitcoin.publicDocumentOfferBroadcast.',
       inboundTitle: 'Last offer received',
       step1: '1. Offer and escrow details',
@@ -728,7 +728,7 @@ module.exports = {
       patchFailed: 'Could not apply the patch. Try again.',
       patchApplied: 'Patch applied.',
       documentIdRequired: 'Enter a document ID.',
-      initiatorUnknown: 'If you are already logged in, wait until the Hub connects, then try again.',
+      initiatorUnknown: 'If you are already logged in, wait until the Fabric node connects, then try again.',
       offerFailed: 'Could not record the offer. Try again.',
       offerRecorded: (id) => `Document offer ${id} recorded on the sidechain.`,
       offerPosted: 'Offer posted to activity chat.',

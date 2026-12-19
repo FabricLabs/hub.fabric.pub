@@ -37,7 +37,7 @@ function SettingsHome (props) {
     uf.features && { key: 'features', to: '/features', icon: 'info circle' },
     showOperatorCards && uf.activities && { key: 'notifications', to: '/notifications', icon: 'bell outline' },
     showOperatorCards && uf.activities && { key: 'activities', to: '/activities', icon: 'comments' },
-    { key: 'identity', icon: 'user circle', identity: true },
+    { key: 'identity', to: '/settings/identity', icon: 'user circle' },
     { key: 'wallet', to: '/settings/bitcoin-wallet', icon: 'bitcoin' },
     showOperatorCards && { key: 'bitcoin', to: '/services/bitcoin', icon: 'bitcoin' },
     showOperatorCards && hasHubAdminPeerNav && { key: 'collaboration', to: '/settings/collaboration', icon: 'users' },

@@ -76,7 +76,7 @@ function pageWindow (origin) {
               peer: data.peer,
               origin,
               request: data.request,
-              sign: signWithKey(USER.identity.key, { disclose: data.request, wallet: USER.wallet, origin })
+              sign: signWithKey(USER.identity.key, { disclose: data.request, wallet: USER.wallet, origin, identity: 'main' })
             });
             const kind = /^https?:/.test(data.endpoints.find((e) => /^https?:/.test(e) && base === new URL(e).origin) || '') && transport.base ? 'http' : 'ws';
             sessions.set(session.sessionId, { session, origin, base, kind });
@@ -111,6 +111,8 @@ function pageWindow (origin) {
 }
 
 describe('Hub Passport peer sessions', function () {
+  // These stand in for Passport, which signs with the key it chose for the Hub (identity: 'main');
+  // core's default would derive another, pairwise key from it.
   this.timeout(120000);
 
   let port;
@@ -153,7 +155,7 @@ describe('Hub Passport peer sessions', function () {
         transport: webSocketTransport(ws),
         peer: hub._passportPeer.peer,
         origin: 'http://localhost:3000',
-        sign: signWithKey(USER.identity.key)
+        sign: signWithKey(USER.identity.key, { identity: 'main' })
       });
       assert.ok(session.challenge.homes.includes('https://hub.example'));
       const view = await session.call('GetPassportSession');
@@ -192,7 +194,7 @@ describe('Hub Passport peer sessions', function () {
     const session = await openPeerSession({
       transport: httpTransport(base),
       peer: hub._passportPeer.peer,
-      sign: signWithKey(USER.identity.key, { signer: 'gooncitizen' })
+      sign: signWithKey(USER.identity.key, { signer: 'gooncitizen', identity: 'main' })
     });
     const body = JSON.stringify({ hello: 'hub' });
     const res = await session.fetch(`${base}/services/whoami`, { method: 'POST', body, headers: { 'Content-Type': 'application/json' } });

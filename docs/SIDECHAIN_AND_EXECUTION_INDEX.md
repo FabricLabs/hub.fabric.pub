@@ -17,7 +17,7 @@ For the architectural story, see [DISTRIBUTED_CONTRACT_EXECUTION.md](DISTRIBUTED
 | **Execution runner** | Full `Machine` + `fabric-execution` Program (structured stack ops) | `@fabric/core/functions/executionProgramRunner`; Hub wrapper `fabricExecutionMachine.js` (+ registry FabricOpcode resolve) |
 | **Distributed manifest / epoch HTTP** | Program id, allowed types, beacon summary | `@fabric/http` binder mounted in `services/hub.js`; `GET /services/distributed/manifest`, `/epoch` |
 | **Beacon + federation witness** | `BEACON_EPOCH` chain, optional threshold sigs on load; payload may include **`sidechain`** head; **reorg** prunes by L1 height and emits `removedBeaconClocks`; pending **FederationSignRequest** rounds when k>1 | `contracts/beacon.js`, `functions/beaconFederationSigning.js`, env `FABRIC_DISTRIBUTED_*` in `services/hub.js` |
-| **Sidechain global state (JSON Patch)** | `sidechain/STATE` + `SNAPSHOTS` + `JOURNAL`; RPC + HTTP `/services/distributed/sidechain`; core `@fabric/core/functions/sidechainState` | `functions/sidechainState.js` → core, `tests/sidechainState.test.js`, `tests/beacon.reorg.test.js` |
+| **Sidechain global state (JSON Patch)** | `sidechain/STATE` + `SNAPSHOTS` + `JOURNAL`; RPC + HTTP `/services/distributed/sidechain`; `Chain.sidechain` on `@fabric/core/types/chain` | `tests/sidechainState.test.js`, `tests/beacon.reorg.test.js` |
 | **Contract sidechains (ADR-001)** | Accept CONTRACT_PUBLISH → `sidechains/<id>/` + parent `/namespaces/<id>` seal; contract patch RPCs | `functions/contractStatechains.js`, `tests/contractStatechains.test.js`, [ADR-001](ADR-001-CONTRACT_NAMESPACE_SIDECHAINS.md) |
 | **Delegation signing (execution path)** | Envelope → wire `Message` → desktop/modal | `docs/FABRIC_MESSAGE_ENVELOPE.md`, `components/DelegationSigningModal.js`, `functions/fabricMessageEnvelope.js` |
 | **Storage / distribute contracts (L1)** | Pay-to-distribute, invoice, `CreateStorageContract` | `components/DocumentView.js`, `components/ContractList.js`, `AGENTS.md` (Pay-to-Distribute) |
@@ -58,7 +58,7 @@ Shared helpers: `scripts/lib/playnetOps.js`. Env: `FABRIC_MNEMONIC`, `FABRIC_HUB
 
 | Area | Role | Primary locations |
 |------|------|-------------------|
-| **Sidechain document helpers** | Digest, patch + path policy, journal, restore, serialize queue, wire body helpers (**not** a Fabric type) | `functions/sidechainState.js`, `docs/DISTRIBUTED_EXECUTION.md`, `tests/functions.sidechainState.js` |
+| **Sidechain document helpers** | Digest, patch + path policy, journal, restore, serialize queue, wire body helpers (`Chain.sidechain`, not its own class) | `@fabric/core/types/chain`, `docs/DISTRIBUTED_EXECUTION.md`, `tests/functions.sidechainState.js` |
 | **Program + Machine** | Multi-language programs (`fabric-opcodes`, `bitcoin-script`, …); `loadProgram` / `runProgram` / `parseManifest`; L1 redeem scaffold | `types/program.js`, `types/machine.js`, `docs/PROGRAM.md`, `tests/fabric.program.js` |
 | **Protocol helpers (not a type)** | Canonical JSON, beacon epoch signing, contract tip signing, federation verify, manifest v1 (the Taproot failover ladder is the `Policy` type, `types/policy.js`) | `functions/fabricCanonicalJson.js`, `functions/beaconFederationSigning.js`, `functions/contractStateSigning.js`, `functions/fabricProgramManifest.js` (deprecated thin re-export: `types/distributedExecution.js`) |
 | **Federation / Beacon vault** | Deterministic P2TR from validators (optional publisher CSV + decay migrate) | Core `Policy` (`types/policy`); Hub `functions/federationVault.js` |

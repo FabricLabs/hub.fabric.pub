@@ -27,6 +27,7 @@ const {
   revokeSignerGrant
 } = require('../functions/hubDelegationClient');
 const { readHubAdminTokenFromBrowser } = require('../functions/hubAdminTokenBrowser');
+const PubkeyEmoji = require('./PubkeyEmoji');
 const t = require('../locales/en');
 
 const copy = t.identity.security;
@@ -105,6 +106,7 @@ function SecurityHome (props = {}) {
             ) : null}
             <List.Header>
               {g.label || shortKey(revocable ? g.grantee : g.grantor)}
+              <PubkeyEmoji inline source={(revocable ? g.grantee : g.grantor) || ''} />
               {g.revoked ? <Label size="tiny" style={{ marginLeft: '0.5em' }}>{copy.signers.revoked}</Label> : null}
             </List.Header>
             <List.Description>

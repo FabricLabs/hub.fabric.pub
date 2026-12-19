@@ -26,8 +26,8 @@
 const { createPassportRelyingParty } = require('@fabric/http/functions/passportRelyingParty');
 const { createPassportHttp } = require('@fabric/http/functions/passportHttp');
 const { createPassportPeer } = require('@fabric/http/functions/passportPeer');
-const { PASSPORT_MAX_HOMES } = require('@fabric/core/functions/passport');
-const { signAssertion } = require('@fabric/core/functions/passport');
+const { PASSPORT_MAX_HOMES } = require('@fabric/core/types/passport');
+const { signAssertion } = require('@fabric/core/types/passport');
 const { serveSpaShellIfHtmlNavigation } = require('./httpSpaShell');
 const { hubAccount, hubNetwork } = require('./hubAccount');
 
@@ -101,7 +101,8 @@ function mountHubPassport (hub, opts = {}) {
         err.status = 409;
         throw err;
       }
-      return signAssertion({ challenge, origin, signer: 'hub', network }, account.identity.key);
+      // The Hub signs its own operator in as itself: the main identity, not a per-site one.
+      return signAssertion({ challenge, origin, signer: 'hub', network, identity: 'main' }, account.identity.key);
     }
     : undefined;
 

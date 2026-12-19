@@ -813,7 +813,7 @@ describe('@fabric/hub', function () {
       describe('Passport v2 sessions', function () {
         const { FIXTURE_SEED } = require('@fabric/core/constants');
         const { importSeed, deriveAccount } = require('@fabric/core/types/key').Accounts;
-        const { signAssertion } = require('@fabric/core/functions/passport');
+        const { signAssertion, pairwiseIdentityKey } = require('@fabric/core/types/passport');
         const MASTER = importSeed(FIXTURE_SEED);
 
         function cookieFrom (response, name) {
@@ -848,7 +848,8 @@ describe('@fabric/hub', function () {
         it('challenge → assertion → /sessions/current → sign out', async function () {
           const { session, account } = await signIn();
           assert.strictEqual(session.status, 200, JSON.stringify(session.body));
-          assert.strictEqual(session.body.session.identity.pubkey, account.identity.pubkey.toLowerCase());
+          // One identity per site (core `pairwiseIdentityKey`).
+          assert.strictEqual(session.body.session.identity.pubkey, pairwiseIdentityKey(account.identity.key, { origin: baseUrl }).pubkey);
           assert.strictEqual(session.body.session.signer, 'passport');
           assert.strictEqual(session.body.session.wallet, undefined, 'no wallet without consent');
           assert.strictEqual(session.body.token, undefined, 'browser clients get a cookie, not a token');
@@ -1067,7 +1068,7 @@ describe('@fabric/hub', function () {
         assert.ok(String(r.body.result.message).toLowerCase().includes('peer'), r.body.result.message);
       });
 
-      it('RequestPeerInventory with HTLC options still requires connected peer', async function () {
+      it('RequestPeerInventory through a relay still requires connected peer', async function () {
         const probe = await makeRequest('POST', '/services/rpc', {
           jsonrpc: '2.0',
           id: 1,
@@ -1082,7 +1083,6 @@ describe('@fabric/hub', function () {
           id: 401,
           method: 'RequestPeerInventory',
           params: ['127.0.0.1:59998', 'documents', {
-            buyerRefundPublicKey: '02' + 'a'.repeat(64),
             inventoryRelayTtl: 3,
             inventoryTarget: 'fabric-peer-id-placeholder-test'
           }]
