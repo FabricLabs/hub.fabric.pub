@@ -123,6 +123,92 @@ describe('local network instances', function () {
     assert.deepStrictEqual(deploy.structuralRemoteProblems(ctx, [same]), []);
   });
 
+  describe('known keys', function () {
+    const { fabricIdentityIdFromPubkeyHex } = require('@fabric/core/functions/fabricIdentitySchnorr');
+    const fabricKey = '03' + 'c7'.repeat(32);
+    const goonKey = '02' + '3f'.repeat(32);
+    const relayKey = '02' + '87'.repeat(32);
+    const known = deploy.knownKeysFromDocument({
+      type: 'FabricKnownKeys',
+      remotes: [
+        { name: 'hub.fabric.pub', pubkey: fabricKey },
+        { name: 'hub.goon.vc', pubkey: goonKey },
+        { name: 'relay.goon.vc', pubkey: relayKey }
+      ]
+    });
+    const remote = (name, fabric, addresses, pubkey) => ({ name, host: name, fabric, addresses, pubkey, reachable: true });
+
+    it('reads pins by host name and derives the Fabric session id', function () {
+      assert.strictEqual(known.get('hub.goon.vc').pubkey, goonKey);
+      assert.strictEqual(known.get('hub.goon.vc').fabricIdentityId, fabricIdentityIdFromPubkeyHex(goonKey));
+      assert.throws(() => deploy.knownKeysFromDocument({ remotes: [{ name: 'x', pubkey: 'nope' }] }), /no valid pubkey/);
+      assert.throws(() => deploy.knownKeysFromDocument({}), /"remotes" list/);
+    });
+
+    it('fails a host that attests another key, ignoring parity', function () {
+      const ok = remote('hub.fabric.pub', 'hub.fabric.pub:7777', [], '02' + 'c7'.repeat(32));
+      const swapped = remote('hub.goon.vc', 'hub.goon.vc:7779', [], fabricKey);
+      assert.deepStrictEqual(deploy.pinnedAttestationProblems([ok], known), []);
+      assert.deepStrictEqual(deploy.pinnedAttestationProblems([swapped], known), [
+        `hub.goon.vc attests key ${fabricKey}, pinned ${goonKey}`
+      ]);
+      assert.deepStrictEqual(deploy.pinnedAttestationProblems([swapped], null), []);
+    });
+
+    it('fails a session dialed under a name but answered by another key', function () {
+      const relay = remote('relay.goon.vc', 'relay.goon.vc:7777', ['65.21.231.149'], relayKey);
+      const fabric = remote('hub.fabric.pub', 'hub.fabric.pub:7777', ['65.21.231.166'], fabricKey);
+      const health = [{
+        name: 'operator',
+        fabricSessions: [
+          { address: 'hub.fabric.pub:7777', id: fabricIdentityIdFromPubkeyHex(fabricKey) },
+          { address: 'relay.goon.vc:7777', id: fabricIdentityIdFromPubkeyHex(goonKey) },
+          // Same IP as hub.fabric.pub, other port: not hub.fabric.pub's session.
+          { address: '65.21.231.166:7779', id: fabricIdentityIdFromPubkeyHex(goonKey) }
+        ]
+      }];
+      assert.deepStrictEqual(deploy.pinnedSessionProblems(health, [fabric, relay], known), [
+        `operator dialed relay.goon.vc (relay.goon.vc:7777) and was answered by ${fabricIdentityIdFromPubkeyHex(goonKey)}, pinned ${relayKey}`
+      ]);
+    });
+
+    it('accepts a session reported by raw pubkey, and an address on the pinned port', function () {
+      const relay = remote('relay.goon.vc', 'relay.goon.vc:7777', ['65.21.231.149'], relayKey);
+      const health = [{ name: 'seed', fabricSessions: [{ address: '[::ffff:65.21.231.149]:7777', id: relayKey.slice(2) }] }];
+      assert.deepStrictEqual(deploy.pinnedSessionProblems(health, [relay], known), []);
+    });
+
+    it('lists pin failures and unpinned hosts with the structural problems', function () {
+      const ctx = { profile: { name: 'regtest', seed: true }, knownKeys: known, knownKeysFile: '/x/known-keys.json' };
+      const stranger = remote('hub.example', 'hub.example:7777', [], '02' + '11'.repeat(32));
+      const swapped = remote('relay.goon.vc', 'relay.goon.vc:7777', [], goonKey);
+      const problems = deploy.structuralRemoteProblems(ctx, [stranger, swapped]);
+      assert.ok(problems.includes('hub.example has no pinned key in /x/known-keys.json'), problems.join('\n'));
+      assert.ok(problems.includes(`relay.goon.vc attests key ${goonKey}, pinned ${relayKey}`), problems.join('\n'));
+    });
+
+    it('uses known-keys.json beside the network folders, unless told not to', function () {
+      const fs = require('fs');
+      const os = require('os');
+      const path = require('path');
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fabric-known-keys-'));
+      try {
+        const opts = { network: 'regtest', playnet: true, root: dir };
+        assert.strictEqual(deploy.context(opts).knownKeys, null, 'no file, no pins');
+        fs.writeFileSync(path.join(dir, 'known-keys.json'), JSON.stringify({ remotes: [{ name: 'hub.fabric.pub', pubkey: fabricKey }] }));
+        const ctx = deploy.context(opts);
+        assert.strictEqual(ctx.knownKeys.size, 1);
+        assert.strictEqual(ctx.knownKeysFile, path.join(fs.realpathSync(dir), 'known-keys.json'));
+        assert.strictEqual(deploy.context(Object.assign({ knownKeys: false }, opts)).knownKeys, null);
+        assert.throws(() => deploy.context(Object.assign({ knownKeys: path.join(dir, 'missing.json') }, opts)), /known keys/);
+        assert.strictEqual(deploy.parseArgs(['--no-known-keys']).knownKeys, false);
+        assert.strictEqual(deploy.parseArgs(['--known-keys', 'k.json']).knownKeys, 'k.json');
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
   it('dials the Bitcoin port a Hub advertises', function () {
     assert.strictEqual(deploy.chooseBitcoinPeer('hub.goon.vc', [{ address: '65.21.231.166', port: 18446 }], 18444), 'hub.goon.vc:18446');
     assert.strictEqual(deploy.chooseBitcoinPeer('hub.fabric.pub', [{ port: 18444 }, { port: 18446 }], 18444), 'hub.fabric.pub:18444');

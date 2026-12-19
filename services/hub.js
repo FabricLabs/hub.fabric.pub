@@ -135,6 +135,7 @@ const ChallengeService = require('../services/challenge');
 const MarketService = require('../services/market');
 const BlockRelay = require('../services/blockRelay');
 const CoinjoinService = require('../services/coinjoin');
+const SwapService = require('../services/swap');
 const FederationsService = require('../services/federations');
 const DocumentContractsService = require('../services/documentContracts');
 const {
@@ -220,6 +221,8 @@ const DOCUMENT_EXCHANGES_PATH = 'fabric/document-exchanges.json';
 /** Blocks past the tip this Hub quotes as an exchange HTLC's refund height. */
 const DOCUMENT_EXCHANGE_REFUND_BLOCKS = 144;
 const DOCUMENT_EXCHANGE_CLAIM_INTERVAL_MS = 60 * 1000;
+/** How long `GET /services/setup/checks` reuses its last result. */
+const SETUP_CHECKS_CACHE_MS = 5 * 1000;
 // An unconfirmed claim this close to the refund lock is replaced with a higher fee, once a block.
 const DOCUMENT_EXCHANGE_CLAIM_BUMP_BLOCKS = 12;
 /** Settled or abandoned claims are kept this long for the ledger, then dropped. */
@@ -797,6 +800,12 @@ class Hub extends Service {
 
     this.coinjoin = new CoinjoinService({
       ...this.settings.coinjoin,
+      network: (this.settings.bitcoin && this.settings.bitcoin.network) || 'mainnet'
+    });
+
+    // V1 L1:L2 swaps are opt-in: nothing runs until `settings.swap.enable === true` and a market is followed.
+    this.swap = new SwapService({
+      ...this.settings.swap,
       network: (this.settings.bitcoin && this.settings.bitcoin.network) || 'mainnet'
     });
 
@@ -7661,6 +7670,11 @@ class Hub extends Service {
     const sizeErr = this._validateDocumentSize(buffer);
     if (sizeErr) return null;
     const sha256 = hubSealedDocument.sha256Hex(buffer);
+    // Already held (our own listing, a sealed copy, or an earlier purchase):
+    // keep that file and its metadata rather than replacing them.
+    if (this._readDocumentFile(sha256)) {
+      return (this._state.documents && this._state.documents[sha256]) || { id: sha256, sha256 };
+    }
     const offer = this.market && this.market.book && typeof this.market.book.listOffers === 'function'
       ? (this.market.book.listOffers({ documentId: label }) || [])[0]
       : null;
@@ -10007,10 +10021,37 @@ class Hub extends Service {
     return collectHubSystemChecks(getManagedBinariesStatus());
   }
 
+  /**
+   * Setup checks dial local services and describe the operator wallet, so
+   * they are for onboarding only: before setup, a read from this Hub's own
+   * page; after setup, the admin. Results are reused for a few seconds so
+   * repeated reads do not dial every service again.
+   */
   _handleSetupChecksRequest (req, res) {
     return this.http.jsonOrShell(req, res, async () => {
-      const checks = await this.collectSystemChecks();
-      return res.status(200).json({ checks });
+      const status = this.setup && typeof this.setup.getSetupStatus === 'function'
+        ? this.setup.getSetupStatus()
+        : { configured: true, needsSetup: false };
+      const firstRun = !!(status.needsSetup && !status.configured);
+      if (firstRun ? isCrossOriginRead(req) : !this._isSetupAdminRequest(req)) {
+        return res.status(403).json({
+          error: 'Forbidden',
+          message: firstRun ? 'Set up this Hub from its own page.' : 'Admin token required.'
+        });
+      }
+      const now = Date.now();
+      const cached = this._setupChecksCache;
+      if (cached && now - cached.at < SETUP_CHECKS_CACHE_MS) {
+        return res.status(200).json({ checks: await cached.checks });
+      }
+      const checks = this.collectSystemChecks();
+      this._setupChecksCache = { at: now, checks };
+      try {
+        return res.status(200).json({ checks: await checks });
+      } catch (err) {
+        this._setupChecksCache = null;
+        throw err;
+      }
     });
   }
 
@@ -14769,6 +14810,17 @@ class Hub extends Service {
         await this.coinjoin.start();
       }
 
+      if (this.swap && this.settings.swap && this.settings.swap.enable === true) {
+        this.swap.attach({
+          fs: this.fs,
+          key: this._rootKey,
+          peer: this.agent,
+          send: (connectionId, message) => this.agent.sendDirect(connectionId, message)
+        });
+        this.swap.on('warning', (msg) => console.warn('[HUB]', msg));
+        await this.swap.start();
+      }
+
       if (this.federations && !(this.settings.namedFederations && this.settings.namedFederations.enable === false)) {
         this.federations.attach({
           fs: this.fs,
@@ -15230,6 +15282,36 @@ class Hub extends Service {
         }), { admin: true })]
       ];
       for (const [method, route, handler] of coinjoinRoutes) {
+        this.http._addRoute(method, route, handler);
+      }
+      /* V1 swap market (services/swap.js): status and ads are public; markets and swaps are admin */
+      const swapRoute = (fn, opts = {}) => (req, res) => {
+        const run = async () => {
+          if (opts.admin && !this._verifyOperatorAdminToken(SetupService.extractBearerToken(req))) {
+            return res.status(401).json({ status: 'error', message: 'Admin token required.' });
+          }
+          if (!this.swap || !(this.settings.swap && this.settings.swap.enable === true)) {
+            return res.status(503).json({ available: false, service: 'swap', message: 'Swaps are not enabled on this Hub node.' });
+          }
+          try {
+            const out = await fn(this.swap, req);
+            if (out == null) return res.status(404).json({ status: 'error', message: 'Not found.' });
+            return res.json(out);
+          } catch (err) {
+            return res.status(400).json({ status: 'error', message: err && err.message ? err.message : String(err) });
+          }
+        };
+        if (String(req.method || 'GET').toUpperCase() === 'GET') return this.http.jsonOrShell(req, res, run);
+        return run();
+      };
+      const swapRoutes = [
+        ['GET', '/services/swap', swapRoute((sw) => sw.status())],
+        ['GET', '/services/swap/ads', swapRoute((sw, req) => ({ type: 'SwapAds', ads: sw.listAds(req.query || {}) }))],
+        ['GET', '/services/swap/swaps', swapRoute((sw) => ({ type: 'Swaps', swaps: sw.listSwaps() }), { admin: true })],
+        ['POST', '/services/swap/markets/:marketId', swapRoute((sw, req) => ({ type: 'SwapMarkets', markets: sw.subscribe(req.params.marketId).markets() }), { admin: true })],
+        ['POST', '/services/swap/markets/:marketId/unsubscribe', swapRoute((sw, req) => ({ type: 'SwapMarkets', markets: sw.unsubscribe(req.params.marketId).markets() }), { admin: true })]
+      ];
+      for (const [method, route, handler] of swapRoutes) {
         this.http._addRoute(method, route, handler);
       }
       /* Named federation mailbox (services/federations.js): members without a Fabric peer read and post signed frames */
@@ -18734,7 +18816,8 @@ class Hub extends Service {
 
       const persistIncomingDocument = async (doc, origin) => {
         const docId = String((doc && doc.id) || '').trim();
-        if (!docId || /[\\/]/.test(docId) || docId.includes('..')) {
+        // Only ids this Hub would address itself (`documents/<id>.json`).
+        if (!docId || !SAFE_DOCUMENT_ID.test(docId)) {
           console.warn('[HUB] Dropping incoming file with unsafe id:', docId);
           return;
         }

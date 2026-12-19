@@ -54,7 +54,7 @@
     "./types/LightningChannel": "./types/lightningChannel.js"
   },
   "engines": {
-    "node": "26.13.0",
+    "node": "26.15.1",
     "npm": ">=12.0.0"
   },
   "files": [

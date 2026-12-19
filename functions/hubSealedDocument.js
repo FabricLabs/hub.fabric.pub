@@ -20,14 +20,19 @@ const { HTLC_MINIMUM_SATS } = require('@fabric/core/constants');
 
 const KEYS_TYPE = 'SealedDocumentKeys';
 const HEX64 = /^[0-9a-f]{64}$/;
+/** Document ids the Hub addresses (same rule as `services/hub.js`). */
+const SAFE_DOCUMENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 /**
- * Path of the private keys file for a sealed document.
+ * Path of the private keys file for a sealed document. Refuses an id that
+ * could name another file.
  * @param {string} documentId
  * @returns {string}
  */
 function keysPath (documentId) {
-  return `documents/${String(documentId)}.sealed`;
+  const id = String(documentId == null ? '' : documentId);
+  if (!SAFE_DOCUMENT_ID.test(id)) throw new TypeError('sealed document id is not a safe document id');
+  return `documents/${id}.sealed`;
 }
 
 /**

@@ -28,6 +28,11 @@
  * network's chain stay, and only Fabric peers to the public Hubs are added.
  * Running instances keep their old peers until `restart`.
  *
+ * Known keys: `stores/local-network/known-keys.json` (`--known-keys <file>`;
+ * `--no-known-keys` skips it) pins each public host's key by name. `start` and
+ * `status` then fail when a host attests another key, or when the Fabric
+ * session dialed under its name is answered by another key.
+ *
  * `start` writes `stores/local-network/<network>/network-profile.json` (HTTP
  * URLs, Bitcoin addnode, Fabric peers, attestation pubkeys, admin-token
  * paths, and the remotes). A desktop Hub joins with Settings → Network →
@@ -42,6 +47,7 @@ const crypto = require('crypto');
 const dns = require('dns').promises;
 const { execFile } = require('child_process');
 const net = require('./lib/localNetwork');
+const { fabricIdentityIdFromPubkeyHex } = require('@fabric/core/functions/fabricIdentitySchnorr');
 
 /** Public Hubs `--playnet` peers with. */
 const PLAYNET_HUBS = Object.freeze(['hub.fabric.pub', 'hub.goon.vc:7779']);
@@ -134,6 +140,8 @@ function parseArgs (argv) {
     else if (a === '--remote') out.remotes = (out.remotes || []).concat(String(argv[++i] || '').split(',').filter(Boolean));
     else if (a === '--only') out.only = (out.only || []).concat(String(argv[++i] || '').split(',').filter(Boolean));
     else if (a === '--keys') out.keys = true;
+    else if (a === '--known-keys') out.knownKeys = argv[++i];
+    else if (a === '--no-known-keys') out.knownKeys = false;
     else if (a === '--json') out.json = true;
     else if (a === '--root') out.root = argv[++i];
     else if (a === '--base') out.base = Number(argv[++i]);
@@ -145,7 +153,7 @@ function parseArgs (argv) {
 
 function usage () {
   console.log([
-    'Usage: npm run deploy -- --network <regtest|signet|testnet5|mainnet> --local [start|status|stop|restart|reset] [--playnet] [--remote <host[:port]>] [--only <instance>] [--keys] [--json] [--root <dir>] [--base <port>]',
+    'Usage: npm run deploy -- --network <regtest|signet|testnet5|mainnet> --local [start|status|stop|restart|reset] [--playnet] [--remote <host[:port]>] [--only <instance>] [--keys] [--known-keys <file> | --no-known-keys] [--json] [--root <dir>] [--base <port>]',
     '',
     '  start    start every instance, bootstrap admin tokens, check health, write network-profile.json',
     '  status   print instance health and the network profile',
@@ -175,6 +183,121 @@ function bitcoinCli (network, instance, dir, args) {
   });
 }
 
+/** Known-keys file name, beside the per-network folders. */
+const KNOWN_KEYS_FILE = 'known-keys.json';
+
+/**
+ * Lowercase compressed (66 hex) or x-only (64 hex) pubkey, else null.
+ * @param {string} key
+ * @returns {string|null}
+ */
+function normalizePubkey (key) {
+  const s = String(key || '').trim().toLowerCase().replace(/^0x/, '');
+  return /^0[23][0-9a-f]{64}$/.test(s) || /^[0-9a-f]{64}$/.test(s) ? s : null;
+}
+
+/** x-only form of a pubkey (parity dropped), else null. */
+function xOnly (key) {
+  const s = normalizePubkey(key);
+  return s ? s.slice(-64) : null;
+}
+
+/**
+ * Pinned public host keys: `remotes[]` of a `FabricKnownKeys` file, by host name.
+ * @param {string} file
+ * @returns {Map<string, { pubkey: string, fabricIdentityId: string|null }>}
+ */
+function loadKnownKeys (file) {
+  let doc;
+  try {
+    doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (err) {
+    throw new Error(`known keys ${file}: ${err.message}`);
+  }
+  return knownKeysFromDocument(doc, file);
+}
+
+/**
+ * @param {Object} doc parsed `FabricKnownKeys` document
+ * @param {string} [label] for errors
+ * @returns {Map<string, { pubkey: string, fabricIdentityId: string|null }>}
+ */
+function knownKeysFromDocument (doc, label = 'known keys') {
+  const rows = doc && Array.isArray(doc.remotes) ? doc.remotes : null;
+  if (!rows) throw new Error(`${label}: expected a "remotes" list`);
+  const out = new Map();
+  for (const row of rows) {
+    const name = String((row && row.name) || '').trim().toLowerCase();
+    const pubkey = normalizePubkey(row && row.pubkey);
+    if (!name) throw new Error(`${label}: a remote has no name`);
+    if (!pubkey) throw new Error(`${label}: ${name} has no valid pubkey`);
+    // The Fabric session id hashes the compressed key, so only a compressed pin can check it.
+    const fabricIdentityId = pubkey.length === 66 ? fabricIdentityIdFromPubkeyHex(pubkey) : null;
+    out.set(name, { pubkey, fabricIdentityId });
+  }
+  return out;
+}
+
+/** Remotes with no pin in `known`, by name (a pinned file should cover every dialed host). */
+function unpinnedRemotes (remotes, known) {
+  if (!known) return [];
+  return remotes.filter((r) => !known.has(String(r.name).toLowerCase())).map((r) => r.name);
+}
+
+/**
+ * A remote whose attestation names a key other than its pin.
+ * @param {Array<object>} remotes from {@link remoteHealth}
+ * @param {Map|null} known from {@link loadKnownKeys}
+ * @returns {string[]}
+ */
+function pinnedAttestationProblems (remotes, known) {
+  if (!known) return [];
+  const problems = [];
+  for (const r of remotes) {
+    const pin = known.get(String(r.name).toLowerCase());
+    if (!pin || !r.pubkey) continue;
+    if (xOnly(r.pubkey) !== xOnly(pin.pubkey)) {
+      problems.push(`${r.name} attests key ${r.pubkey}, pinned ${pin.pubkey}`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * Fabric sessions dialed under a remote's name (or one of its addresses, on its
+ * port) that are answered by a key other than its pin.
+ * @param {Array<object>} health from {@link instanceHealth} (`fabricSessions`)
+ * @param {Array<object>} remotes
+ * @param {Map|null} known
+ * @returns {string[]}
+ */
+function pinnedSessionProblems (health, remotes, known) {
+  if (!known) return [];
+  const problems = [];
+  for (const r of remotes) {
+    const pin = known.get(String(r.name).toLowerCase());
+    if (!pin) continue;
+    const port = String(r.fabric).split(':').pop();
+    const hosts = new Set([r.host].concat(r.addresses || []));
+    for (const h of health) {
+      for (const session of h.fabricSessions || []) {
+        const address = String(session.address || '');
+        const portMatch = address.match(/:(\d+)\]?$/);
+        if (!hosts.has(peerHost(address)) || (portMatch && portMatch[1] !== port)) continue;
+        const id = String(session.id || '').trim().toLowerCase();
+        const hex = xOnly(id);
+        const matches = hex
+          ? hex === xOnly(pin.pubkey)
+          : (pin.fabricIdentityId ? id === pin.fabricIdentityId : true);
+        if (!matches) {
+          problems.push(`${h.name} dialed ${r.name} (${address}) and was answered by ${session.id}, pinned ${pin.pubkey}`);
+        }
+      }
+    }
+  }
+  return problems;
+}
+
 function context (opts) {
   const profile = net.networkProfile(opts.network);
   if (opts.base != null) profile.base = Number(opts.base);
@@ -193,7 +316,23 @@ function context (opts) {
     }
     instances = instances.filter((i) => opts.only.includes(i.name));
   }
-  return { profile, root, instances, remotes, additive, profileFile: path.join(root, 'network-profile.json') };
+  const knownKeysFile = opts.knownKeys === false
+    ? null
+    : path.resolve(opts.knownKeys || path.join(path.dirname(root), KNOWN_KEYS_FILE));
+  // A file named on the command line must exist; the default is used only when present.
+  const knownKeys = knownKeysFile && (opts.knownKeys || fs.existsSync(knownKeysFile))
+    ? loadKnownKeys(knownKeysFile)
+    : null;
+  return {
+    profile,
+    root,
+    instances,
+    remotes,
+    additive,
+    knownKeys,
+    knownKeysFile: knownKeys ? knownKeysFile : null,
+    profileFile: path.join(root, 'network-profile.json')
+  };
 }
 
 async function fetchJson (url, opts = {}) {
@@ -355,6 +494,7 @@ async function instanceHealth (ctx, instance) {
     fabricPeersPartial: false,
     fabricPeerAddresses: [],
     fabricDialing: [],
+    fabricSessions: [],
     block1: null,
     adminTokenFile: fs.existsSync(instance.tokenFile) ? instance.tokenFile : null
   };
@@ -390,6 +530,7 @@ async function instanceHealth (ctx, instance) {
     const answered = (p) => Number(p.bytesIn) > 0;
     h.fabricPeerAddresses = connected.filter(answered).map((p) => String(p.address || p.id || ''));
     h.fabricDialing = connected.filter((p) => !answered(p)).map((p) => String(p.address || p.id || ''));
+    h.fabricSessions = connected.filter(answered).map((p) => ({ address: String(p.address || ''), id: String(p.id || '') }));
   } catch (_) {}
   return h;
 }
@@ -523,7 +664,9 @@ async function printPlaynet (ctx, health, remotes) {
     console.log(`${row.name}  ${row.origin}${row.fabric ? `  fabric ${row.fabric}` : ''}`);
     console.log(`  build   ${b.sha256 ? `${short(b.sha256)} ${b.bytes} bytes${b.lastModified ? `, ${b.lastModified}` : ''}` : `? ${b.error || ''}`}` +
       `${row.commit ? `  git ${row.commit}` : ''}${row.core ? `  @fabric/core ${row.core}` : ''}`);
-    console.log(`  key     ${row.pubkey || '?'}${row.p2pConnections != null ? `  fabric connections ${row.p2pConnections}` : ''}`);
+    const pin = ctx.knownKeys && row.fabric ? ctx.knownKeys.get(String(row.name).toLowerCase()) : null;
+    const pinNote = !pin ? '' : (xOnly(row.pubkey) === xOnly(pin.pubkey) ? '  (pinned)' : `  (PINNED ${short(pin.pubkey)}…)`);
+    console.log(`  key     ${row.pubkey || '?'}${pinNote}${row.p2pConnections != null ? `  fabric connections ${row.p2pConnections}` : ''}`);
     console.log(`  chain   ${row.network || '?'} height ${row.height == null ? '?' : row.height}  block 1 ${short(row.block1)}`);
     if (row.fabric) console.log(`  dialed by ${row.connected.length ? row.connected.join(', ') : 'nobody yet'}`);
   }
@@ -557,6 +700,10 @@ function structuralRemoteProblems (ctx, remotes = []) {
   };
   shared('pubkey', 'Hub key');
   shared('federationPubkey', 'federation key');
+  problems.push(...pinnedAttestationProblems(remotes, ctx.knownKeys));
+  for (const name of unpinnedRemotes(remotes, ctx.knownKeys)) {
+    problems.push(`${name} has no pinned key in ${ctx.knownKeysFile || 'the known keys'}`);
+  }
   for (const r of remotes) {
     if (r && r.reachable && r.network && r.network !== ctx.profile.name) {
       problems.push(`${r.name} runs ${r.network}, not ${ctx.profile.name}`);
@@ -579,7 +726,8 @@ function structuralRemoteProblems (ctx, remotes = []) {
  * @returns {string[]} problems (empty = healthy)
  */
 function healthProblems (ctx, health, remotes = []) {
-  const problems = structuralRemoteProblems(ctx, remotes);
+  const problems = structuralRemoteProblems(ctx, remotes)
+    .concat(pinnedSessionProblems(health, remotes, ctx.knownKeys));
   for (const r of remotes) {
     if (!r.reachable) problems.push(`${r.name} is unreachable${r.error ? `: ${r.error}` : ''}`);
     else if (r.attestationVerified === false) problems.push(`${r.name} attestation signature does not verify`);
@@ -609,6 +757,7 @@ async function start (ctx) {
   }
   const env = net.childEnv(ctx.profile.name);
   const seed = ctx.instances.find((i) => i.name === 'seed');
+  if (ctx.knownKeys) console.log(`[deploy] pinning ${ctx.knownKeys.size} public host key(s) from ${ctx.knownKeysFile}`);
   const resolved = await Promise.all(ctx.remotes.map((r) => annotateRemote(r, ctx.profile.name)));
   const remoteDials = sharedListeners(resolved).map((g) => g[0].fabric);
   // Most work wins. Two public chains, or a longer local chain, must not be
@@ -689,7 +838,8 @@ async function start (ctx) {
       Promise.all(ctx.remotes.map(remoteHealth))
     ]);
     problems = healthProblems(ctx, health, remotes);
-    const structural = new Set(structuralRemoteProblems(ctx, remotes));
+    const structural = new Set(structuralRemoteProblems(ctx, remotes)
+      .concat(pinnedSessionProblems(health, remotes, ctx.knownKeys)));
     if (!problems.filter((p) => !structural.has(p)).length) break;
     await redialRemotes(ctx, health, remotes);
     await net.sleep(3000);
@@ -837,6 +987,10 @@ module.exports = {
   context,
   healthProblems,
   structuralRemoteProblems,
+  knownKeysFromDocument,
+  loadKnownKeys,
+  pinnedAttestationProblems,
+  pinnedSessionProblems,
   chooseBitcoinPeer,
   tailChainHeight,
   bitcoinCli,
