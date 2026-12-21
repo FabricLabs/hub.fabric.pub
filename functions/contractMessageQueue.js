@@ -3,11 +3,11 @@
 /**
  * Hub Filesystem adapter for opaque CONTRACT_MESSAGE queues.
  *
- * Core logic: `@fabric/core/functions/contractMessageQueue`.
+ * Core logic: `@fabric/core/types/contract` `Journal.queue`.
  * Persistence: `contract-message-queue/<contractId>.json` + INDEX.
  */
 
-const core = require('@fabric/core/functions/contractMessageQueue');
+const core = require('@fabric/core/types/contract').Journal.queue;
 
 const FS_ROOT = 'contract-message-queue';
 const INDEX_PATH = `${FS_ROOT}/INDEX.json`;

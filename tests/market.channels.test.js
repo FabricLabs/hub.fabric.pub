@@ -45,9 +45,9 @@ describe('Hub MarketService payment channels (Phase 4)', function () {
     const chain = { network: 'regtest', height: 0, getTransactionInfo: async () => ({ confirmations: 6 }) };
     const hubFor = (sink) => ({ agent: { relayFrom: async (_from, msg) => { sink.push(Message.tryParseLegacyBody(msg).value.object); } }, bitcoin: chain, settings: { bitcoin: { network: 'regtest' } } });
     const A = new MarketService({ channels: { enable: true } }).attach({ hub: hubFor(relayed.a), fs: fsA, key: keyA });
-    const B = new MarketService({ channels: { enable: true } }).attach({ hub: hubFor(relayed.b), fs: fsB, key: keyB });
     const pubB = keyB.public.encodeCompressed('hex');
     const addr = (k) => bitcoin.payments.p2wpkh({ pubkey: Buffer.from(k.public.encodeCompressed('hex'), 'hex'), network: NET }).address;
+    const B = new MarketService({ channels: { enable: true, payoutAddress: addr(keyB) } }).attach({ hub: hubFor(relayed.b), fs: fsB, key: keyB });
 
     // Funding tx paying the channel address this pair derives.
     const Channel = require('@fabric/core/types/channel');
@@ -86,18 +86,15 @@ describe('Hub MarketService payment channels (Phase 4)', function () {
     await A.onBitcoinBlock({ height: 100 });
     await B.onBitcoinBlock({ height: 100 });
 
-    // One paid chunk, seller-fulfils: B (seller) publishes a sealed blob on its
-    // Peer; A offers an HTLC for that blob's payment hash; B's Book fulfils it
-    // with K_i from the registry (`preimageFor`), and A learns the key from the
-    // `ChannelHtlcFulfill`. Nobody hands the preimage over out of band.
+    // Seller-fulfils: B holds a preimage through its `preimageFor` hook; A
+    // offers an HTLC for its hash, B's Book fulfils it, and A learns the
+    // preimage from the `ChannelHtlcFulfill`. Nobody hands it over out of band.
     const sB = B.channels.get(opened.channelId);
-    const Document = require('@fabric/core/types/document');
-    const Peer = require('@fabric/core/types/peer');
-    const sellerPeer = new Peer({ listen: false, sealPricedDocuments: true });
-    const sealed = Document.seal(crypto.randomBytes(3000), { chunkBytes: 2048 });
-    assert.ok(sellerPeer.publishSealedDocument(sealed, { rateSats: 1000 }).ok);
-    B.hub.agent.sealedBlobPreimageForPaymentHash = (h) => sellerPeer.sealedBlobPreimageForPaymentHash(h);
-    const paymentHashHex = sealed.paymentHashFor(1);
+    const preimage = crypto.randomBytes(32);
+    const paymentHashHex = crypto.createHash('sha256').update(preimage).digest('hex');
+    B.settings.channels = Object.assign({}, B.settings.channels || {}, {
+      preimageFor: (h) => (h === paymentHashHex ? preimage.toString('hex') : null)
+    });
     const settled = [];
     A.on('channelHtlcSettled', (ev) => settled.push(ev));
     A.channels.publish(sA.offerHtlc({ amountSats: 2000, paymentHashHex, expireAfter: 8000 }), sA);
@@ -116,7 +113,7 @@ describe('Hub MarketService payment channels (Phase 4)', function () {
     assert.strictEqual(A.channelsStatus().channels[0].revokedStates, 2);
     assert.strictEqual(sA.busy, false);
     assert.strictEqual(settled.length, 1);
-    assert.strictEqual(settled[0].preimageHex, sealed.keyFor(1), 'buyer learned K_i from ChannelHtlcFulfill');
+    assert.strictEqual(settled[0].preimageHex, preimage.toString('hex'), 'buyer learned the preimage from ChannelHtlcFulfill');
     assert.strictEqual(settled[0].paymentHashHex, paymentHashHex);
 
     // A broadcasts the revoked state; B's block hook detects it, builds justice, gossips a FraudProof

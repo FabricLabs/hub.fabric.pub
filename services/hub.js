@@ -265,11 +265,11 @@ const sidechainState = require('../functions/sidechainState');
 const trackedApplicationContracts = require('../functions/trackedApplicationContracts');
 const contractStatechains = require('../functions/contractStatechains');
 const contractMessageQueue = require('../functions/contractMessageQueue');
-const beaconNetworkGuard = require('@fabric/core/functions/beaconNetworkGuard');
-const beaconFederationSigning = require('@fabric/core/functions/beaconFederationSigning');
+const beaconNetworkGuard = require('@fabric/core/types/beacon').networkGuard;
+const beaconFederationSigning = require('@fabric/core/types/beacon');
 let beaconContractDefinition = null;
 try {
-  beaconContractDefinition = require('@fabric/core/functions/beaconContractDefinition');
+  beaconContractDefinition = require('@fabric/core/types/beacon');
 } catch (_) {
   beaconContractDefinition = null;
 }
@@ -7023,7 +7023,7 @@ class Hub extends Service {
     const sizeErr = this._validateDocumentSize(plain);
     if (sizeErr) throw new Error(sizeErr.message || 'document too large to seal');
     const Document = require('@fabric/core/types/document');
-    const { createBlobBatch, CONVERGENT_SCHEME } = require('@fabric/core/functions/documentSealedExchange');
+    const { createBlobBatch, CONVERGENT_SCHEME } = require('../functions/documentContentKey');
     const doc = Document.seal(plain, { documentId });
     const blobs = [];
     let ciphertext = Buffer.alloc(0);
@@ -7446,7 +7446,7 @@ class Hub extends Service {
   _openPerBlobDocument (parsed, secret, documentId) {
     const batch = this._readBlobBatch(documentId);
     if (!batch) throw new Error('sealed document missing batch wraps');
-    const { openBlobBatch, openCiphertext } = require('@fabric/core/functions/documentSealedExchange');
+    const { openBlobBatch, openCiphertext } = require('../functions/documentContentKey');
     const body = Buffer.from(parsed.contentBase64, 'base64');
     const parts = [];
     let offset = 0;

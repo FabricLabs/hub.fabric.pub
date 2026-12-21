@@ -44,7 +44,7 @@ const WebSocket = require('ws');
 const Actor = require('@fabric/core/types/actor');
 const Key = require('@fabric/core/types/key');
 const Message = require('@fabric/core/types/message');
-const { HALLMARK_MAGIC_HEX } = require('@fabric/core/functions/fabricHallmark');
+const { HALLMARK_MAGIC_HEX } = require('@fabric/core/types/hallmark');
 
 const { hubSettingsMerge } = require('../functions/hubSettingsMerge');
 const { parseVerboseBlockForSidechainSignals } = require('../functions/sidechainBlockScan');

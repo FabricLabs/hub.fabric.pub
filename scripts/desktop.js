@@ -147,10 +147,11 @@ handleTrusted('fabric:get-desktop-paths', () => {
  * OS-encrypted storage for UI secrets (Hub admin token). Linux without a keyring falls back to
  * Chromium's fixed-password `basic_text` backend, which is not real protection — report unavailable
  * there so the UI keeps its normal browser storage instead of pretending.
+ * Electron 45 deprecates the synchronous safeStorage calls; the async API uses the same key stores.
  */
-function secureStorageAvailable () {
+async function secureStorageAvailable () {
   try {
-    if (!safeStorage.isEncryptionAvailable()) return false;
+    if (!(await safeStorage.isAsyncEncryptionAvailable())) return false;
     if (process.platform === 'linux' && typeof safeStorage.getSelectedStorageBackend === 'function') {
       return safeStorage.getSelectedStorageBackend() !== 'basic_text';
     }
@@ -161,27 +162,27 @@ function secureStorageAvailable () {
 }
 
 let desktopSecureStore = null;
-function secureStore () {
-  if (!secureStorageAvailable()) throw new Error('OS secure storage is not available');
+async function secureStore () {
+  if (!(await secureStorageAvailable())) throw new Error('OS secure storage is not available');
   if (!desktopSecureStore) {
     desktopSecureStore = createDesktopSecureStore({
       filePath: path.join(app.getPath('userData'), 'secure-store.json'),
-      encrypt: (value) => safeStorage.encryptString(value),
-      decrypt: (buffer) => safeStorage.decryptString(buffer)
+      encrypt: (value) => safeStorage.encryptStringAsync(value),
+      decrypt: (buffer) => safeStorage.decryptStringAsync(buffer)
     });
   }
   return desktopSecureStore;
 }
 
 handleTrusted('fabric:secure-store-available', () => secureStorageAvailable());
-handleTrusted('fabric:secure-store-get', (_event, key) => secureStore().get(key));
-handleTrusted('fabric:secure-store-set', (_event, payload) => {
+handleTrusted('fabric:secure-store-get', async (_event, key) => (await secureStore()).get(key));
+handleTrusted('fabric:secure-store-set', async (_event, payload) => {
   const p = payload && typeof payload === 'object' ? payload : {};
-  secureStore().set(p.key, p.value);
+  await (await secureStore()).set(p.key, p.value);
   return true;
 });
-handleTrusted('fabric:secure-store-remove', (_event, key) => {
-  secureStore().remove(key);
+handleTrusted('fabric:secure-store-remove', async (_event, key) => {
+  await (await secureStore()).remove(key);
   return true;
 });
 
@@ -960,29 +961,34 @@ function spawnHub () {
     if (msg && msg.type === 'hub-admin-token' && child === hubProcess) {
       const token = msg.token ? String(msg.token) : '';
       if (token) {
-        try {
-          secureStore().set('fabric.hub.adminToken', token);
-          console.log('[DESKTOP] Stored the startup admin token in OS secure storage');
-        } catch (err) {
-          console.warn('[DESKTOP] Could not store the startup admin token:', err && err.message ? err.message : err);
-        }
+        void (async () => {
+          try {
+            await (await secureStore()).set('fabric.hub.adminToken', token);
+            console.log('[DESKTOP] Stored the startup admin token in OS secure storage');
+          } catch (err) {
+            console.warn('[DESKTOP] Could not store the startup admin token:', err && err.message ? err.message : err);
+          }
+        })();
       }
     }
     if (msg && msg.type === FABRIC_SIGN_REQUEST) void answerFabricSignRequest(child, msg);
-    if (msg && msg.type === HUB_ROOT_KEY_REQUEST && child === hubProcess) answerHubRootKeyRequest(child, msg);
+    if (msg && msg.type === HUB_ROOT_KEY_REQUEST && child === hubProcess) void answerHubRootKeyRequest(child, msg);
   });
   child.once('exit', (code) => onHubExit(child, code));
 }
 
 /** The Hub has no operator key: hand it the one kept (sealed with safeStorage) in its store. */
-function answerHubRootKeyRequest (child, msg) {
+async function answerHubRootKeyRequest (child, msg) {
   let reply;
   try {
-    const sealing = secureStorageAvailable()
-      ? { seal: (value) => safeStorage.encryptString(value), unseal: (buffer) => safeStorage.decryptString(buffer) }
+    const sealing = (await secureStorageAvailable())
+      ? {
+          seal: (value) => safeStorage.encryptStringAsync(value),
+          unseal: (buffer) => safeStorage.decryptStringAsync(buffer)
+        }
       : {};
     const filePath = rootKeyPath(hubStoreDir(app.getPath('userData')));
-    const result = loadOrCreateHubRootKey({ filePath, ...sealing });
+    const result = await loadOrCreateHubRootKey({ filePath, ...sealing });
     reply = { type: HUB_ROOT_KEY_RESULT, id: msg.id, xprv: result.xprv, created: result.created, sealed: result.sealed };
   } catch (err) {
     reply = { type: HUB_ROOT_KEY_RESULT, id: msg.id, error: err && err.message ? err.message : String(err) };

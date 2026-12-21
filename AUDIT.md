@@ -1,23 +1,23 @@
 # Fabric Hub Security Audit
 Living posture notes for **hub.fabric.pub** (`@fabric/hub` **0.1.0-RC1**). Re-run **`npm audit`** after dependency changes; keep this file aligned with the current lockfile.
 
-## Status (2026-11-01)
+## Status (2026-12-20)
 
 | Area | Posture |
 |------|---------|
 | `@fabric/core` | Git pin `FabricLabs/fabric#feature/passport` (lockfile SHA `a76f49f03ce843dd2ac7dd4f4952fba0a04255b4`) |
 | `@fabric/http` | Git pin `FabricLabs/fabric-http#feature/passport` (lockfile SHA `d6e836cd315e2ea3301ccfecd7f46239bd8b1f9c`) |
 | npm `allow-git` | **`.npmrc` `allow-git=all`** — required for nested git-dep preparation (commit-SHA fetches of core/http); `root` is insufficient |
-| Node | **`engines.node` = `26.13.0`** (aligned with core / http) |
+| Node | **`engines.node` = `26.15.1`** (aligned with core / http) |
 | WebSocket (`ws`) | **Mitigated** — direct **`8.22.0`**; no override. jayson and webpack-bundle-analyzer keep their own `ws@7.5.13` (`^7.5.10`, patched) |
-| Electron | **`44.9.3`** (clears the 39.x advisory set — popup/sandbox inheritance, cross-origin file/http reads, webview workers, permission origin attribution, eMudhra intermediates — and swaps `extract-zip` for `@electron-internal/extract-zip`). Needs macOS 13+, 64-bit only. 45 deprecates the synchronous `safeStorage` calls the admin-token store uses |
-| electron-builder | **`26.18.0`** — resolves `tar@7.5.22` and pins `builder-util-runtime@9.7.0` itself; `@electron/asar`, `@electron/universal`, `ejs`, and `temp`'s `rimraf` are overridden (see Overrides) |
+| Electron | **`45.8.2`**. Desktop `safeStorage` uses the async API (`isAsyncEncryptionAvailable`, `encryptStringAsync`, `decryptStringAsync`); data sealed by Electron 44 still decrypts. Linux `basic_text` is still treated as unavailable. Needs macOS 13+, 64-bit only. |
+| electron-builder | **`26.18.1`** — pins `builder-util-runtime@9.7.0` itself; `tar`, nested `semver@7`, `@electron/asar`, `@electron/universal`, `ejs`, and `temp`'s `rimraf` are overridden (see Overrides). `npm audit` proposes a downgrade to `26.0.20`; stay on `26.18.1`. |
 | nodemailer | **`10.2.1`** (10.x clears the 9.0.4 advisory set; 9.1.1 still left the addressparser DoS and cross-transport TLS `servername` reuse) |
 | webpack / webpack-dev-server | **`5.112.2`** / **`6.1.0`** (no sockjs; proxy errors via http-proxy-middleware 4 `on.error`); `webpack-cli@5.1.4`; `terser-webpack-plugin@5.6.1`; `jsdom@30.1.3` (build-time HTML render, same as http) |
 | bitcoinjs-lib / bip32 / ecpair | **`7.0.4`** / **`5.0.1`** / **`3.0.2`** — same as `@fabric/core`, so the tree holds one copy of each. Keys, scripts, and PSBT fields are `Uint8Array` and output values are `bigint` |
 | mocha / c8 / jsdoc-to-markdown | **`12.0.3`** / **`12.0.0`** devDependencies; jsdoc-to-markdown **`9.1.3`** runs through `npx` in `make:api` and is not installed. mocha 12 resolves `serialize-javascript@7.1.4` (past the `</script` XSS, [GHSA-m5mm-p8h7-m29v](https://github.com/advisories/GHSA-m5mm-p8h7-m29v)) without an override |
 | React Router | **`react-router-dom@7.18.4`** — see residual below; webpack pins CJS entrypoints (see Recommendations) |
-| npm audit (this tree) | **0** (full and `--omit=dev`) with the overrides below; without them it reports 26 (23 moderate, 3 high) |
+| npm audit (this tree) | **0** (full and `--omit=dev`) with the overrides below |
 
 ## Residual (accepted)
 
@@ -31,7 +31,9 @@ npm applies overrides only at the root, so the ones `@fabric/core` and `@fabric/
 
 | Override | Reason |
 |----------|--------|
-| `minimatch@>=9.0.0 <11.0.1` → `=11.0.3` | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) (fixed only in 11.x). Range-keyed: 9–10 callers (`ts-morph` via core, `editorconfig` via `js-beautify`, mocha, c8, electron-builder) use the named `{ minimatch }` export 11 keeps; 3.x/5.x callers call the module itself, which 11 is not |
+| `minimatch@>=9.0.0 <=11.0.9` → `=11.0.19` | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) and [GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w) (11.0.6–11.0.9). Range-keyed: 9–11 callers (`ts-morph` via core, mocha, c8, electron-builder, glob 14) use the named `{ minimatch }` export 11 keeps; 3.x/5.x callers call the module itself, which 11 is not |
+| `tar` → `=8.1.10` | `tar@<=8.0.1` advisories, including [GHSA-25mm-r35j-6hgm](https://github.com/advisories/GHSA-25mm-r35j-6hgm). `app-builder-lib` and `node-gyp` still call `tar.extract` / `tar.create`, which 8 keeps |
+| `semver@>=7.0.0 <7.8.6` → `=7.8.6` | [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6) in `app-builder-lib`'s nested `semver@7.7.4`. Root `semver@6.3.2` is already patched |
 | `glob@>=9.0.0 <14.0.2` → `=14.0.3` | [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) (AbortSignal bypass) |
 | `page` → `path-to-regexp` `=1.9.0` | [GHSA-9wv6-86v2-598j](https://github.com/advisories/GHSA-9wv6-86v2-598j) (high, ReDoS) in `page`'s `~1.2.1` copy, reached through `@fabric/http` |
 | `@electron/asar` → `=4.3.1` | 3.x pulls `glob@7` + `minimatch@3`. 4.x is ESM-only with the same functions; electron-builder loads it with `import()`, `electron-winstaller` through Node 26 `require(esm)` |

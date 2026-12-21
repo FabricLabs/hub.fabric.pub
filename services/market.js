@@ -99,6 +99,8 @@ class MarketService extends Service {
         forwardPolicy: cfg.forwardPolicy || undefined,
         staleTipMs: cfg.staleTipMs,
         publish: (body) => this._publishChannelBody(body),
+        // The acceptor names its own payout address (core ChannelBook).
+        payoutAddress: cfg.payoutAddress || undefined,
         // Seller-fulfils: a committed HTLC whose payment hash is one of our
         // published sealed blobs is fulfilled with that blob's key K_i.
         preimageFor: (paymentHashHex) => this._preimageFor(paymentHashHex)

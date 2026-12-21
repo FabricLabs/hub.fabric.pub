@@ -8,7 +8,7 @@
 const {
   encodeFabricHallmarkFromState,
   HALLMARK_PAYLOAD_LENGTH
-} = require('@fabric/core/functions/fabricHallmark');
+} = require('@fabric/core/types/hallmark');
 
 /**
  * Normalize Hub contract Actor id to 32-byte hex for hallmark commitment.

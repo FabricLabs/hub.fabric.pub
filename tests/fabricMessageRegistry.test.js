@@ -84,7 +84,7 @@ describe('fabricMessageRegistry', function () {
     assert.ok(types.includes('FederationContractInvite'));
     assert.ok(types.includes('MissionBroadcast'));
     assert.ok(types.includes('GameStateSnapshot'), 'GameStateSnapshot from core applicationNamespaces');
-    const core = require('@fabric/core/functions/applicationNamespaces');
+    const core = require('@fabric/core/types/contract').namespaces;
     for (const key of Object.keys(core.CONTRACT_BODY_TYPES)) {
       assert.ok(types.includes(key), `missing core CONTRACT_BODY_TYPES.${key}`);
     }

@@ -120,7 +120,7 @@ describe('trackedApplicationContracts', function () {
     const Key = require('@fabric/core/types/key');
     let bcd = null;
     try {
-      bcd = require('@fabric/core/functions/beaconContractDefinition');
+      bcd = require('@fabric/core/types/beacon');
     } catch (_) {
       this.skip();
     }

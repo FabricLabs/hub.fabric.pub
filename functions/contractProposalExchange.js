@@ -9,7 +9,7 @@ let impl;
 try {
   impl = require('../../fabric/functions/contractProposal.js');
 } catch (_) {
-  impl = require('@fabric/core/functions/contractProposal');
+  impl = require('@fabric/core/types/contract').proposal;
 }
 
 module.exports = impl;

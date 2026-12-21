@@ -8,8 +8,8 @@
  * If the tip kind or canonical string changes upstream, update Hub RPC/docs
  * (sidechain / distributed execution) in the same change.
  *
- * @see @fabric/core/functions/contractStateSigning
+ * @see @fabric/core/types/contract `stateSigning`
  * @see docs/SIDECHAIN_AND_EXECUTION_INDEX.md
  */
 
-module.exports = require('@fabric/core/functions/contractStateSigning');
+module.exports = require('@fabric/core/types/contract').stateSigning;

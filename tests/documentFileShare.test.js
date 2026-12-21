@@ -168,7 +168,7 @@ describe('documentFileShare', function () {
     assert.strictEqual(doc.sealedBatch.paymentHashHex, header.paymentHashHex);
     assert.strictEqual(doc.sealedBatch.merkleRootHex, header.merkleRootHex);
     assert.deepStrictEqual(doc.sealedBatch.blobs.map((b) => b.wrappedKeyHex), sealedParts.map((p) => p.wrappedKeyHex));
-    assert.strictEqual(require('@fabric/core/functions/documentSealedExchange').isWellFormedBlobBatch(doc.sealedBatch), true);
+    assert.strictEqual(require('../functions/documentContentKey').isWellFormedBlobBatch(doc.sealedBatch), true);
 
     const missing = createSealedPartCollector();
     missing.note('k', fileShareSealedPart(JSON.parse(share.frames[0]).object));

@@ -133,7 +133,7 @@ describe('Hub lifted APIs match @fabric/http where applicable', function () {
   });
 
   it('resolves core home-env / key-material helpers on this pin', function () {
-    const home = require('@fabric/core/functions/fabricHomeEnv');
+    const home = require('@fabric/core/types/environment');
     const material = require('@fabric/core/types/key').Material;
     assert.strictEqual(typeof home.loadFabricHomeEnv, 'function');
     assert.strictEqual(typeof material.parseRawSeedHex, 'function');

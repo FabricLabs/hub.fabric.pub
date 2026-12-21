@@ -256,8 +256,7 @@ function resolveHubRuntimeSettings (opts = {}) {
   } catch (_) {
     if (keyBagEmpty(settings.key)) {
       try {
-        const { loadIdentityFromWalletFile } = require('@fabric/core/functions/fabricWalletIdentity');
-        const fromWallet = loadIdentityFromWalletFile({ password: env.FABRIC_PASSWORD });
+        const fromWallet = require('@fabric/core/types/key').loadIdentityFromWalletFile({ password: env.FABRIC_PASSWORD });
         if (fromWallet && fromWallet.xprv) {
           settings = {
             ...settings,
@@ -290,18 +289,18 @@ function hubRootKeyFile (settings, userDataRoot) {
  * @param {Object} [opts]
  * @param {string} [opts.userDataRoot]
  * @param {boolean} [opts.create=true] Create the key file when there is none.
- * @returns {{ settings: Object, source: string, filePath: (string|null), created: boolean, sealed: boolean }}
+ * @returns {Promise<{ settings: Object, source: string, filePath: (string|null), created: boolean, sealed: boolean }>}
  */
-function withPersistentHubKey (settings, opts = {}) {
+async function withPersistentHubKey (settings, opts = {}) {
   if (keyBagHasAny(settings.key)) return { settings, source: 'operator', filePath: null, created: false, sealed: false };
   const { loadOrCreateHubRootKey, readHubRootKey } = require('./hubRootKey');
   const filePath = hubRootKeyFile(settings, opts.userDataRoot || process.cwd());
   if (opts.create === false) {
-    const xprv = readHubRootKey(filePath);
+    const xprv = await readHubRootKey(filePath);
     if (!xprv) return { settings, source: 'none', filePath, created: false, sealed: false };
     return { settings: { ...settings, key: { xprv } }, source: 'store', filePath, created: false, sealed: false };
   }
-  const result = loadOrCreateHubRootKey({ filePath });
+  const result = await loadOrCreateHubRootKey({ filePath });
   return { settings: { ...settings, key: { xprv: result.xprv } }, source: 'store', filePath, created: result.created, sealed: result.sealed };
 }
 

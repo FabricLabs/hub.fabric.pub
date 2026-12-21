@@ -7,21 +7,21 @@
  * Injects Hub message-registry FabricOpcode resolution so ChatMessage etc.
  * resolve to canonical outer types (Ping/Pong remain rejected).
  *
- * @see @fabric/core/functions/executionProgramRunner
+ * @see @fabric/core/types/machine `runner`
  */
 
 const { findOuterByName, findOuterByOpcodeDec } = require('./fabricMessageRegistry');
 
 let runner = null;
 try {
-  runner = require('@fabric/core/functions/executionProgramRunner');
+  runner = require('@fabric/core/types/machine').runner;
 } catch (_) {
   runner = null;
 }
 
 function _runner () {
   if (!runner) {
-    throw new Error('@fabric/core/functions/executionProgramRunner required — npm run link:fabric');
+    throw new Error('@fabric/core/types/machine Machine.runner required — npm run link:fabric');
   }
   return runner;
 }

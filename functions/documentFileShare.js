@@ -10,7 +10,7 @@
 const crypto = require('crypto');
 const constants = require('@fabric/core/constants');
 const Document = require('@fabric/core/types/document');
-const { BLOB_BATCH_TYPE } = require('@fabric/core/functions/documentSealedExchange');
+const { BLOB_BATCH_TYPE } = require('./documentContentKey');
 
 const { MAX_MESSAGE_SIZE } = constants;
 const HEX64 = /^[0-9a-f]{64}$/;

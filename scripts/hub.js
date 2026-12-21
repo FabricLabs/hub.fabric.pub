@@ -4,7 +4,7 @@ require('../functions/patchLinkedFabricNodePath');
 
 let loadFabricHomeEnv;
 try {
-  ({ loadFabricHomeEnv } = require('@fabric/core/functions/fabricHomeEnv'));
+  ({ loadFabricHomeEnv } = require('@fabric/core/types/environment'));
 } catch (err) {
   if (err && err.code !== 'MODULE_NOT_FOUND') throw err;
 }
@@ -77,7 +77,7 @@ async function ensurePersistentHubKey () {
     console.log('[FABRIC:HUB] Hub key', result.created ? 'created in' : 'loaded from', filePath, result.sealed ? '(sealed with the OS keychain)' : '');
     return;
   }
-  const result = withPersistentHubKey(settings, { userDataRoot });
+  const result = await withPersistentHubKey(settings, { userDataRoot });
   settings = result.settings;
   console.log('[FABRIC:HUB] Hub key', result.created ? 'created in' : 'loaded from', result.filePath, result.sealed ? '(sealed with the OS keychain)' : '');
 }

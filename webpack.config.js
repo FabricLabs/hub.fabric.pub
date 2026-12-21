@@ -169,6 +169,12 @@ module.exports = (env, argv) => {
       // starts a blob Worker and must not pull the Node module into the graph.
       "child_process": false,
       "worker_threads": false,
+      // @fabric/core types/message → … → types/service → types/peer (`dns`) and
+      // types/program CLI (`readline`). Node-only; the browser never reaches them.
+      "dns": false,
+      "readline": false,
+      "node:dns": false,
+      "node:readline": false,
       "crypto": browserCrypto,
       "node:crypto": browserCrypto,
       "path": require.resolve("path-browserify"),

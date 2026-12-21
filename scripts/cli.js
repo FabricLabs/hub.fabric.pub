@@ -110,7 +110,7 @@ function enterDataDir (dataDir) {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   process.chdir(dataDir);
   if (!process.env.FABRIC_HUB_APP_ROOT) process.env.FABRIC_HUB_APP_ROOT = PACKAGE_ROOT;
-  require('@fabric/core/functions/fabricHomeEnv').loadFabricHomeEnv();
+  require('@fabric/core/types/environment').loadFabricHomeEnv();
 }
 
 function hubStoreDir (settings, dataDir) {
@@ -137,10 +137,10 @@ function isConfigured (setup) {
  * @param {Object} [opts]
  * @param {boolean} [opts.create=false] Create the store's root key when there is none.
  */
-function identityFor (ctx, settings, opts = {}) {
+async function identityFor (ctx, settings, opts = {}) {
   const { withPersistentHubKey, hubIdentityKey } = require('../functions/hubRuntimeSettings');
   try {
-    const withKey = withPersistentHubKey(settings, { userDataRoot: ctx.dataDir, create: opts.create === true });
+    const withKey = await withPersistentHubKey(settings, { userDataRoot: ctx.dataDir, create: opts.create === true });
     if (withKey.source === 'none') return { key: null, settings, error: 'This Hub has no key yet (it is created on first start or by `hub setup`).' };
     const key = hubIdentityKey(withKey.settings);
     if (!key || !key.private) return { key: null, settings: withKey.settings, error: 'The operator key is watch-only (xpub); admin tokens need its private key.' };
@@ -198,7 +198,7 @@ async function probeRunningHub (ctx) {
 async function runningHubFor (ctx) {
   const running = await probeRunningHub(ctx);
   if (!running) return null;
-  const ours = identityFor(ctx, ctx.settings);
+  const ours = await identityFor(ctx, ctx.settings);
   if (ours.key && running.pubkey && running.pubkey === ours.key.pubkey) return running;
   throw new CliError(
     `A Hub is running on ${ctx.baseUrl}${running.pubkey ? ` (key ${running.pubkey.slice(0, 16)}…)` : ''}, ` +
@@ -500,7 +500,7 @@ async function commandSetup (flags) {
     const initialConfig = buildHubSetupInitialConfig(body);
     // The admin token is signed by the identity key for the network chosen here.
     ctx = resolveContext(flags, { setup: { ...ctx.setup, ...initialConfig } });
-    const identity = identityFor(ctx, ctx.settings, { create: true });
+    const identity = await identityFor(ctx, ctx.settings, { create: true });
     if (!identity.key) throw new CliError(identity.error);
     const SetupService = require('../libs/hub-operator/setupService');
     const service = new SetupService({ fs: stateFs(ctx.storeDir), key: identity.key });
@@ -516,7 +516,7 @@ async function commandSetup (flags) {
 
   let tokenPath = null;
   if (answers.saveToken && token) {
-    tokenPath = require('@fabric/core/functions/fabricHomeEnv').writeHubAdminToken(token);
+    tokenPath = require('@fabric/core/types/environment').writeHubAdminToken(token);
   }
   const onion = body.TOR_ENABLE ? onionAddressFor(ctx) : null;
 
@@ -542,23 +542,23 @@ async function commandSetup (flags) {
 async function commandToken (flags) {
   const ctx = resolveContext(flags);
   if (!isConfigured(ctx.setup)) warn('this Hub is not set up yet; setup can change its network, and with it the key this token is signed by.');
-  const identity = identityFor(ctx, ctx.settings);
+  const identity = await identityFor(ctx, ctx.settings);
   if (!identity.key) throw new CliError(identity.error);
-  const token = require('@fabric/core/functions/fabricHomeEnv').mintHubAdminToken(identity.key);
+  const token = require('@fabric/core/types/environment').mintHubAdminToken(identity.key);
   if (flags.save) {
-    const tokenPath = require('@fabric/core/functions/fabricHomeEnv').writeHubAdminToken(token);
+    const tokenPath = require('@fabric/core/types/environment').writeHubAdminToken(token);
     print(flags, `Admin token saved to ${tokenPath}.`, { tokenPath });
     return;
   }
   print(flags, token, { token });
 }
 
-function adminTokenFor (ctx) {
-  const fromHome = require('@fabric/core/functions/fabricHomeEnv').readHubAdminToken(process.env);
+async function adminTokenFor (ctx) {
+  const fromHome = require('@fabric/core/types/environment').readHubAdminToken(process.env);
   if (fromHome && fromHome.token) return fromHome.token;
-  const identity = identityFor(ctx, ctx.settings);
+  const identity = await identityFor(ctx, ctx.settings);
   if (!identity.key) return null;
-  return require('@fabric/core/functions/fabricHomeEnv').mintHubAdminToken(identity.key);
+  return require('@fabric/core/types/environment').mintHubAdminToken(identity.key);
 }
 
 function torSummary (tor) {
@@ -569,7 +569,7 @@ function torSummary (tor) {
 async function commandStatus (flags) {
   const ctx = resolveContext(flags);
   const configured = isConfigured(ctx.setup);
-  const identity = identityFor(ctx, ctx.settings);
+  const identity = await identityFor(ctx, ctx.settings);
   const running = await probeRunningHub(ctx);
   const ours = !!(running && identity.key && running.pubkey === identity.key.pubkey);
   const { readHiddenServiceDir } = require('../functions/torOnionKey');
@@ -577,7 +577,7 @@ async function commandStatus (flags) {
   let torStatus = null;
   if (ours) {
     try {
-      torStatus = await request(ctx, 'GET', '/services/tor', { token: adminTokenFor(ctx) });
+      torStatus = await request(ctx, 'GET', '/services/tor', { token: await adminTokenFor(ctx) });
     } catch (_) {}
   }
   const json = {
@@ -630,7 +630,7 @@ async function commandTor (flags, args) {
 
   const running = await runningHubFor(ctx);
   if (running) {
-    const token = adminTokenFor(ctx);
+    const token = await adminTokenFor(ctx);
     if (!token) throw new CliError('No admin token: set FABRIC_HUB_ADMIN_TOKEN, or run `hub token --save` where the Hub key is readable.');
     for (const name of ordered) {
       await request(ctx, 'PUT', `/settings/${name}`, { body: { value: changes[name] }, token, timeoutMs: 30000 });
@@ -655,9 +655,9 @@ async function commandTor (flags, args) {
 async function commandTorStatus (flags) {
   const ctx = resolveContext(flags);
   const running = await probeRunningHub(ctx);
-  const identity = identityFor(ctx, ctx.settings);
+  const identity = await identityFor(ctx, ctx.settings);
   if (running && identity.key && running.pubkey === identity.key.pubkey) {
-    const status = await request(ctx, 'GET', '/services/tor', { token: adminTokenFor(ctx) });
+    const status = await request(ctx, 'GET', '/services/tor', { token: await adminTokenFor(ctx) });
     const human = status.enabled
       ? `Tor: ${status.state}${status.address ? `, http://${status.address}` : ''}${status.bootstrap != null && status.state === 'starting' ? ` (bootstrap ${status.bootstrap}%)` : ''}${status.error ? `\n  ${status.error}` : ''}`
       : 'Tor: off';
