@@ -54,33 +54,52 @@ describe('desktop secure store (main process file)', function () {
     });
   }
 
-  it('round-trips an allowed key without writing plaintext', function () {
+  it('round-trips an allowed key without writing plaintext', async function () {
     const s = makeStore();
-    s.set(KEY, 'token-abc');
-    assert.strictEqual(makeStore().get(KEY), 'token-abc');
+    await s.set(KEY, 'token-abc');
+    assert.strictEqual(await makeStore().get(KEY), 'token-abc');
     const raw = fs.readFileSync(path.join(dir, 'secure-store.json'), 'utf8');
     assert.ok(!raw.includes('token-abc'));
     if (process.platform !== 'win32') {
       assert.strictEqual(fs.statSync(path.join(dir, 'secure-store.json')).mode & 0o777, 0o600);
     }
-    s.remove(KEY);
-    assert.strictEqual(s.get(KEY), '');
+    await s.remove(KEY);
+    assert.strictEqual(await s.get(KEY), '');
   });
 
-  it('refuses keys outside the allowlist', function () {
+  it('refuses keys outside the allowlist', async function () {
     const s = makeStore();
-    assert.throws(() => s.set('fabric.identity.local', 'x'), /Not a desktop secure key/);
-    assert.throws(() => s.get('anything'), /Not a desktop secure key/);
+    await assert.rejects(() => s.set('fabric.identity.local', 'x'), /Not a desktop secure key/);
+    await assert.rejects(() => s.get('anything'), /Not a desktop secure key/);
   });
 
-  it('returns empty when the ciphertext cannot be decrypted', function () {
+  it('returns empty when the ciphertext cannot be decrypted', async function () {
     const s = createDesktopSecureStore({
       filePath: path.join(dir, 'secure-store.json'),
       encrypt: (v) => Buffer.from(v),
       decrypt: () => { throw new Error('keychain changed'); }
     });
-    s.set(KEY, 'x');
-    assert.strictEqual(s.get(KEY), '');
+    await s.set(KEY, 'x');
+    assert.strictEqual(await s.get(KEY), '');
+  });
+
+  it('rewrites a value when decrypt reports shouldReEncrypt', async function () {
+    let generation = 1;
+    const s = createDesktopSecureStore({
+      filePath: path.join(dir, 'secure-store.json'),
+      encrypt: async (v) => Buffer.concat([Buffer.from([generation]), Buffer.from(String(v), 'utf8')]),
+      decrypt: async (b) => {
+        const buf = Buffer.from(b);
+        return { result: buf.subarray(1).toString('utf8'), shouldReEncrypt: buf[0] !== generation };
+      }
+    });
+    await s.set(KEY, 'token-abc');
+    const before = JSON.parse(fs.readFileSync(path.join(dir, 'secure-store.json'), 'utf8'))[KEY];
+    generation = 2;
+    assert.strictEqual(await s.get(KEY), 'token-abc');
+    const after = JSON.parse(fs.readFileSync(path.join(dir, 'secure-store.json'), 'utf8'))[KEY];
+    assert.notStrictEqual(after, before);
+    assert.strictEqual(Buffer.from(after, 'base64')[0], 2);
   });
 });
 

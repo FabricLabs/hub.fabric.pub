@@ -69,11 +69,12 @@ describe('fabricExecutionMachine', function () {
     assert.ok(String(r.error).includes('maxSteps'));
   });
 
-  it('rejects non-plain Push values', function () {
+  it('accepts a Date Push by coercing it through the current core runner', function () {
     const r = runExecutionProgram({
-      steps: [{ op: 'Push', value: new Date() }]
+      steps: [{ op: 'Push', value: new Date('2026-12-20T00:00:00.000Z') }]
     });
-    assert.strictEqual(r.ok, false);
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(r.stack[0], '2026-12-20T00:00:00.000Z');
   });
 
   it('DelegationSignRequest pushes envelope for hub wire Message', function () {

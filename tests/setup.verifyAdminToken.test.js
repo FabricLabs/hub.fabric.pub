@@ -30,6 +30,22 @@ describe('SetupService.verifyAdminToken', function () {
     assert.strictEqual(setup.verifyAdminToken('not-a-token'), false);
   });
 
+  it('signs the admin token at startup and setup returns that same token', async function () {
+    const key = new Key();
+    const setup = new SetupService({ key });
+    const issued = setup.issueStartupAdminToken();
+    assert.ok(issued && issued.token);
+    assert.strictEqual(setup.getSetupStatus().configured, false);
+    assert.strictEqual(setup.verifyAdminToken(issued.token), true);
+    assert.strictEqual(setup.issueStartupAdminToken().token, issued.token);
+
+    const saved = await setup.createAdminToken({ NODE_NAME: 'Startup Hub' });
+    assert.strictEqual(saved.configured, true);
+    assert.strictEqual(saved.token, issued.token);
+    assert.strictEqual(setup.verifyAdminToken(saved.token), true);
+    assert.strictEqual(setup._startupAdminToken, null);
+  });
+
   it('redacts BITCOIN_PASSWORD unless the caller is admin', function () {
     const setup = new SetupService({});
     const listed = setup.redactSettingsForHttp({

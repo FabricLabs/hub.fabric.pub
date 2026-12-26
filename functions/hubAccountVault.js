@@ -9,11 +9,11 @@
  * is ever written unsealed, and no mnemonic is kept.
  */
 
-const accountKeys = require('@fabric/core/functions/accountKeys');
+const accountKeys = require('@fabric/core/types/key').Accounts;
 
 const STORAGE_KEY = 'fabric.identity.local';
 const LOCAL_IDENTITY_PASSWORD_MIN = 8;
-const ACCOUNT_NETWORKS = Object.freeze(['mainnet', 'testnet', 'testnet4', 'signet', 'regtest']);
+const ACCOUNT_NETWORKS = Object.freeze(['mainnet', 'testnet', 'testnet4', 'testnet5', 'signet', 'regtest']);
 const MAX_ACCOUNT_INDEX = 0x7fffffff;
 
 /**
@@ -288,7 +288,7 @@ function walletSigningKeys (identity) {
 
 /**
  * Fabric signer of an unlocked identity, in the `{ id, fabricKey }` shape core
- * `fabricIdentitySchnorr` signs with (device links, IdentityCrossSign).
+ * `fabricIdentitySchnorr` signs with.
  * @param {object} identity
  * @returns {{ id: string, fabricKey: object }|null}
  */

@@ -6,7 +6,7 @@
  */
 
 const Key = require('@fabric/core/types/key');
-const FEDERATION_INVITE_TAG = require('@fabric/core/functions/signingTags').FEDERATION_INVITE;
+const FEDERATION_INVITE_TAG = require('@fabric/core/types/key').TAGS.FEDERATION_INVITE;
 
 const SIG_HEX = 'fabricSchnorrSigHex';
 const PK_HEX = 'fabricSignerPubkeyHex';

@@ -147,6 +147,15 @@ describe('Hub sidechain peg flow (startup → deposit → withdraw)', function (
     return tx.toHex();
   }
 
+  function vaultSpendHex (psbtBase64) {
+    const psbt = bitcoin.Psbt.fromBase64(psbtBase64);
+    const tx = new bitcoin.Transaction();
+    tx.version = 2;
+    for (const input of psbt.txInputs) tx.addInput(input.hash, input.index);
+    tx.addOutput(Buffer.alloc(22, 0x51), 1000n);
+    return tx.toHex();
+  }
+
   it('runs complete sidechain startup, peg-in, peg-out prepare, burn seal, and settle', async function () {
     const hub = makeHub();
 
@@ -199,7 +208,7 @@ describe('Hub sidechain peg flow (startup → deposit → withdraw)', function (
     assert.strictEqual(proposed.tip.bitcoinBlockHash, BLOCK_HASH);
     assert.strictEqual(proposed.tip.stateDigest, afterIn.stateDigest);
 
-    // --- Prepare vault PSBT while tip still matches propose (before burn seal) ---
+    // --- Prepare vault PSBT while the tip still matches the request ---
     const fundedTxHex = fundedVaultTxHex(hub, proposed.vaultAddress, DEPOSIT_SATS);
     const prepared = hub._rpcPrepareFederationVaultWithdrawalPsbt({
       adminToken: 'test-admin',
@@ -209,13 +218,36 @@ describe('Hub sidechain peg flow (startup → deposit → withdraw)', function (
       requirePriorBurn: false
     });
     assert.ok(!prepared.status || prepared.status !== 'error', prepared.message);
-    assert.ok(prepared.psbtBase64 || prepared.psbt || prepared.type === 'PrepareFederationVaultWithdrawalPsbtResult',
-      JSON.stringify(Object.keys(prepared)));
+    assert.ok(prepared.psbtBase64, JSON.stringify(Object.keys(prepared)));
     assert.strictEqual(Number(prepared.destSats), WITHDRAW_SATS);
+    const spendHex = vaultSpendHex(prepared.psbtBase64);
+    assert.strictEqual(hub._federationVaultSpendSealed(spendHex).ok, false);
+
+    // A dry run burns nothing, so it gets no spend.
+    const dry = hub._rpcPrepareFederationVaultWithdrawalPsbt({
+      adminToken: 'test-admin',
+      withdrawalRequest: proposed.withdrawalRequest,
+      fundedTxHex,
+      vaultConfirmedSats: DEPOSIT_SATS,
+      dryRun: true
+    });
+    assert.strictEqual(dry.dryRun, true, dry.message);
+    assert.ok(!dry.psbtBase64 && !dry.psbt);
 
     // --- Seal burn ---
     const sealedBurn = await sealPatches(hub, proposed.burnPatches);
     assert.strictEqual(Number(sealedBurn.clock), 2);
+    assert.strictEqual(hub._federationVaultSpendSealed(spendHex).ok, true);
+
+    // The daily peg-out cap counts sealed burns, not an in-process counter.
+    process.env.FABRIC_FEDERATION_PEGOUT_DAILY_MAX_SATS = String(WITHDRAW_SATS + 1000);
+    try {
+      hub._federationPegOutDaily = null;
+      assert.match(String(hub._federationPegOutLimitsOk(2000).error), /daily peg-out max/);
+      assert.strictEqual(hub._federationPegOutLimitsOk(500).ok, true);
+    } finally {
+      delete process.env.FABRIC_FEDERATION_PEGOUT_DAILY_MAX_SATS;
+    }
 
     const afterBurn = hub._getSidechainStateJson();
     const reserveBurn = Federation.readReserve(afterBurn.content);

@@ -15,7 +15,7 @@ const ROOT = path.resolve(__dirname, '..', '..');
 
 let loadFabricHomeEnv;
 try {
-  ({ loadFabricHomeEnv } = require('@fabric/core/functions/fabricHomeEnv'));
+  ({ loadFabricHomeEnv } = require('@fabric/core/types/environment'));
 } catch (err) {
   if (err && err.code !== 'MODULE_NOT_FOUND') throw err;
 }
@@ -116,7 +116,7 @@ function loadPeerKeySettings (opts = {}) {
     : true;
 
   try {
-    const { resolveFabricOperatorKeySettings } = require('@fabric/core/functions/fabricOperatorIdentity');
+    const { resolveFabricOperatorKeySettings } = require('@fabric/core/types/key').Operator;
     const resolved = resolveFabricOperatorKeySettings(process.env, {
       allowWalletFallback: allowWallet
     });
@@ -128,7 +128,7 @@ function loadPeerKeySettings (opts = {}) {
   }
 
   try {
-    const { keySettingsFromEnv } = require('@fabric/core/functions/fabricKeyMaterial');
+    const { keySettingsFromEnv } = require('@fabric/core/types/key').Material;
     const fromEnv = keySettingsFromEnv(process.env);
     if (fromEnv && (fromEnv.xprv || fromEnv.seed || fromEnv.mnemonic)) return fromEnv;
   } catch (err) {
@@ -139,8 +139,7 @@ function loadPeerKeySettings (opts = {}) {
 
   if (allowWallet) {
     try {
-      const { loadIdentityFromWalletFile } = require('@fabric/core/functions/fabricWalletIdentity');
-      const wallet = loadIdentityFromWalletFile({ password: process.env.FABRIC_PASSWORD });
+      const wallet = require('@fabric/core/types/key').loadIdentityFromWalletFile({ password: process.env.FABRIC_PASSWORD });
       if (wallet && wallet.xprv) return { xprv: wallet.xprv };
     } catch (_) { /* older core pin or locked wallet */ }
   }

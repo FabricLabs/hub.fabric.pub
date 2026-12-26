@@ -812,8 +812,8 @@ describe('@fabric/hub', function () {
 
       describe('Passport v2 sessions', function () {
         const { FIXTURE_SEED } = require('@fabric/core/constants');
-        const { importSeed, deriveAccount } = require('@fabric/core/functions/accountKeys');
-        const { signAssertion } = require('@fabric/core/functions/passport');
+        const { importSeed, deriveAccount } = require('@fabric/core/types/key').Accounts;
+        const { signAssertion, pairwiseIdentityKey } = require('@fabric/core/types/passport');
         const MASTER = importSeed(FIXTURE_SEED);
 
         function cookieFrom (response, name) {
@@ -848,7 +848,7 @@ describe('@fabric/hub', function () {
         it('challenge → assertion → /sessions/current → sign out', async function () {
           const { session, account } = await signIn();
           assert.strictEqual(session.status, 200, JSON.stringify(session.body));
-          assert.strictEqual(session.body.session.identity.pubkey, account.identity.pubkey.toLowerCase());
+          assert.strictEqual(session.body.session.identity.pubkey, pairwiseIdentityKey(account.identity.key, { origin: baseUrl }).pubkey);
           assert.strictEqual(session.body.session.signer, 'passport');
           assert.strictEqual(session.body.session.wallet, undefined, 'no wallet without consent');
           assert.strictEqual(session.body.token, undefined, 'browser clients get a cookie, not a token');
@@ -991,29 +991,31 @@ describe('@fabric/hub', function () {
           }
         });
 
-        it('the local signer routes are not served outside the desktop app', async function () {
+        it('the retired local signer routes and the delegation admin routes are not served without the admin token', async function () {
           for (const [method, route] of [
             ['GET', '/services/fabric/identity'],
             ['POST', '/services/fabric/sign'],
-            ['POST', '/services/fabric/link']
+            ['POST', '/services/fabric/link'],
+            ['GET', '/services/delegation/requests'],
+            ['GET', '/services/delegation/rules'],
+            ['PUT', '/services/delegation/rules'],
+            ['GET', '/services/delegation/signers']
           ]) {
-            const response = await makeRequest(method, route, method === 'POST' ? {} : null, jsonApi);
+            const response = await makeRequest(method, route, method === 'GET' ? null : {}, jsonApi);
             assert.notStrictEqual(response.status, 200, `${method} ${route}`);
           }
         });
       });
 
       it('should allow document lifecycle RPC calls when activity logging is enabled', async function () {
-        // Requires @fabric/http with HTTP JSON-RPC (`jsonRpc` + `POST /services/rpc`). Older pins only expose WebSocket JSONCall.
         const probe = await makeRequest('POST', '/services/rpc', {
           jsonrpc: '2.0',
           id: 1,
           method: 'GetSetupStatus',
           params: []
         }, { Accept: 'application/json' });
-        if (probe.status !== 200 || !(probe.body && probe.body.jsonrpc === '2.0' && probe.body.result)) {
-          return this.skip();
-        }
+        assert.strictEqual(probe.status, 200, 'HTTP JSON-RPC is mounted');
+        assert.ok(probe.body && probe.body.jsonrpc === '2.0' && probe.body.result);
 
         const createBody = {
           name: 'activity-log-test.txt',

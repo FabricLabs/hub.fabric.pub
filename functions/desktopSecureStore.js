@@ -4,6 +4,8 @@
  * @fileoverview Small encrypted key/value file for the Electron desktop shell. The main process
  * passes Electron `safeStorage` (OS keychain / DPAPI / libsecret) as `encrypt` / `decrypt`; the
  * renderer reaches it only through the preload `fabricDesktop.secureStore` bridge.
+ * Electron 45's async `safeStorage` is used: `encrypt` / `decrypt` may return promises, and
+ * `decrypt` may return `{ result, shouldReEncrypt }` so a rotated key is written back.
  */
 
 const fs = require('fs');
@@ -13,10 +15,33 @@ const DESKTOP_SECURE_KEYS = require('./desktopSecureKeys');
 const MAX_VALUE_BYTES = 16 * 1024;
 
 /**
+ * @param {*} value
+ * @returns {Promise<*>}
+ * @private
+ */
+async function settle (value) {
+  return await value;
+}
+
+/**
+ * Normalize a decrypt result from a test stand-in (plain string) or Electron
+ * `decryptStringAsync` (`{ result, shouldReEncrypt }`).
+ * @param {*} decrypted
+ * @returns {{ text: string, shouldReEncrypt: boolean }}
+ * @private
+ */
+function plaintextFromDecrypt (decrypted) {
+  if (decrypted && typeof decrypted === 'object' && typeof decrypted.result === 'string') {
+    return { text: decrypted.result, shouldReEncrypt: !!decrypted.shouldReEncrypt };
+  }
+  return { text: String(decrypted == null ? '' : decrypted), shouldReEncrypt: false };
+}
+
+/**
  * @param {Object} opts
  * @param {string} opts.filePath
- * @param {function(string): Buffer} opts.encrypt
- * @param {function(Buffer): string} opts.decrypt
+ * @param {function(string): (Buffer|Promise<Buffer>)} opts.encrypt
+ * @param {function(Buffer): (string|{result: string, shouldReEncrypt?: boolean}|Promise<string|{result: string, shouldReEncrypt?: boolean}>)} opts.decrypt
  * @param {string[]} [opts.keys] allowed keys (default {@link DESKTOP_SECURE_KEYS})
  */
 function createDesktopSecureStore (opts = {}) {
@@ -43,17 +68,29 @@ function createDesktopSecureStore (opts = {}) {
     fs.renameSync(tmp, filePath);
   }
 
+  async function writeSealed (key, value) {
+    const v = String(value == null ? '' : value);
+    if (Buffer.byteLength(v, 'utf8') > MAX_VALUE_BYTES) throw new Error('Secure value is too large');
+    const data = readAll();
+    data[key] = Buffer.from(await settle(opts.encrypt(v))).toString('base64');
+    writeAll(data);
+  }
+
   return {
     /**
      * @param {string} key
-     * @returns {string} '' when absent or unreadable (e.g. keychain reset)
+     * @returns {Promise<string>} '' when absent or unreadable (e.g. keychain reset)
      */
-    get (key) {
+    async get (key) {
       assertKey(key);
       const sealed = readAll()[key];
       if (typeof sealed !== 'string' || !sealed) return '';
       try {
-        return String(opts.decrypt(Buffer.from(sealed, 'base64')));
+        const { text, shouldReEncrypt } = plaintextFromDecrypt(await settle(opts.decrypt(Buffer.from(sealed, 'base64'))));
+        if (shouldReEncrypt && text) {
+          try { await writeSealed(key, text); } catch (_) {}
+        }
+        return text;
       } catch (_) {
         return '';
       }
@@ -62,20 +99,18 @@ function createDesktopSecureStore (opts = {}) {
     /**
      * @param {string} key
      * @param {string} value
+     * @returns {Promise<void>}
      */
-    set (key, value) {
+    async set (key, value) {
       assertKey(key);
-      const v = String(value == null ? '' : value);
-      if (Buffer.byteLength(v, 'utf8') > MAX_VALUE_BYTES) throw new Error('Secure value is too large');
-      const data = readAll();
-      data[key] = Buffer.from(opts.encrypt(v)).toString('base64');
-      writeAll(data);
+      await writeSealed(key, value);
     },
 
     /**
      * @param {string} key
+     * @returns {Promise<void>}
      */
-    remove (key) {
+    async remove (key) {
       assertKey(key);
       const data = readAll();
       if (!Object.prototype.hasOwnProperty.call(data, key)) return;

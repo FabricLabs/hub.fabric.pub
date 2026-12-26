@@ -4,7 +4,7 @@ const assert = require('assert');
 const Key = require('@fabric/core/types/key');
 const Peer = require('@fabric/core/types/peer');
 const { FIXTURE_SEED } = require('@fabric/core/constants');
-const { importSeed, deriveAccount } = require('@fabric/core/functions/accountKeys');
+const { importSeed, deriveAccount } = require('@fabric/core/types/key').Accounts;
 const { hubNetwork, hubServerKeys } = require('../functions/hubAccount');
 
 const MASTER = importSeed(FIXTURE_SEED);

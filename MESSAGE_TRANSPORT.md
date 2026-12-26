@@ -18,11 +18,11 @@ This document defines how we **move away from `GenericMessage` as a catch-all** 
 |------|---------|
 | **Stable outer type** | Registered in `@fabric/core` `Message.types` + `Message` type getter; fixed opcode. |
 | **Transitional outer type** | `GenericMessage`, `JSONBlob` — valid on the wire, but **not** the end state; body is usually JSON with domain `type` inside. |
-| **Inner domain type** | JSON `type: 'INVENTORY_RESPONSE'` (etc.) inside a transitional carrier; **planned promotion** to its own outer `Message.type` + opcode. |
+| **Inner domain type** | A JSON `type` inside a transitional carrier. Inventory and file send are already outer opcodes (`P2P_INVENTORY_*` `0x57`/`0x58`, `P2P_FILE_SEND` `0x59`). |
 
-**Policy:** New hub/browser features SHOULD add a **named outer type** in `@fabric/core` (opcode + `Message.types` + getter cases) once the payload shape stabilizes. Until then, use **`FabricBridgeEnvelope`** inside `GenericMessage` (see below) so payloads stay versioned and reversible.
+**Policy:** Primary message types are registered only in `@fabric/core`. Compute offers, storage-contract artifacts, and collaborative federation-funding PSBTs are `CONTRACT_MESSAGE` bodies whose schemas live beside the core type. `GenericMessage` stays the Hub-to-browser carrier. Hub does not allocate opcodes (the old `16200–16299` note is not an allocation).
 
-**Canonical list:** [`functions/fabricMessageRegistry.js`](functions/fabricMessageRegistry.js) — outer opcodes Hub cares about, inner types pending promotion, suggested opcode block `16200–16299` for future hub-specific allocation **after** core review.
+**Canonical list:** [`functions/fabricMessageRegistry.js`](functions/fabricMessageRegistry.js) — outer opcodes Hub cares about. `Tombstone` and `WebRTCSignal` stay on their current carriers.
 
 ## `GenericMessage` is outstanding work
 
